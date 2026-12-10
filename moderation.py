@@ -101,7 +101,7 @@ def staff(request):
 
 def csrf_check(form, expected):
     token = form.get("csrf", "")
-    if not token or len(token) > 128 or not hmac.compare_digest(token, expected):
+    if not token or len(token) > 128 or not hmac.compare_digest(token.encode(), expected.encode()):
         raise HTTPException(403, "Form verification failed; reload the page")
 
 
@@ -169,19 +169,23 @@ def reports(request: Request, status: str = "pending"):
     if status not in STATES:
         raise HTTPException(422, "Invalid status")
     with db() as con:
-        rows = con.execute("SELECT id,title,category,location,status FROM reports WHERE status=? ORDER BY id DESC LIMIT 50",
+        counts = dict(con.execute("SELECT status,COUNT(*) FROM reports GROUP BY status").fetchall())
+        rows = con.execute("SELECT id,title,category,location,status,created_at FROM reports WHERE status=? ORDER BY id DESC LIMIT 50",
                            (status,)).fetchall()
-    tabs = " · ".join(f'<a href="/staff/reports?status={s}">{e(s.replace("_", " "))}</a>' for s in STATES)
-    items = "".join(f'<li><a href="/staff/reports/{row["id"]}">{e(row["title"])}</a> — {e(row["category"])} · {e(row["location"])}</li>' for row in rows)
-    body = f"""<h1>Review community reports</h1><p>Signed in as {e(actor['username'])} ({e(actor['role'])}).</p>
+    tabs = "".join(
+        f'<li><a href="/staff/reports?status={s}"{" aria-current=page" if s==status else ""}>{e(s.replace("_", " ").capitalize())} <span>{counts.get(s,0)}</span></a></li>'
+        for s in STATES)
+    items = "".join(
+        f'<li class="panel"><span class="cir-kicker">{e(row["category"])} · Report {row["id"]}</span><h3><a href="/staff/reports/{row["id"]}">{e(row["title"])}</a></h3>'
+        f'<p class="hint">{e(row["location"])} · {e(row["created_at"][:10])}</p></li>' for row in rows)
+    results = f'<ul class="cir-report-grid cir-queue">{items}</ul>' if rows else '<div class="panel"><p>No reports need review in this category.</p></div>'
+    body = f"""<header class="cir-hero cir-detail"><div><p class="cir-kicker">Restricted workspace</p><h1>Review community reports</h1>
+      <p>Signed in as {e(actor['username'])} ({e(actor['role'])}). Check reports before they appear on the public board.</p></div>
       <form action="/staff/logout" method="post"><input type="hidden" name="csrf" value="{e(actor['csrf'])}">
-      <button class="ggds-button ggds-button--secondary" type="submit">Sign out</button></form>
-      <nav aria-label="Report status filters">{tabs}</nav><h2>{e(status)} reports</h2>
-      <ul>{items}</ul>"""
-    if not rows:
-        body += "<p>No reports need review in this category.</p>"
+      <button class="ggds-button ggds-button--secondary" type="submit">Sign out</button></form></header>
+      <nav aria-label="Report status filters"><ul class="cir-status-nav">{tabs}</ul></nav>
+      <h2>{e(status.replace('_',' ').capitalize())} reports</h2><p>Showing {len(rows)} of {counts.get(status,0)} in this queue.</p>{results}"""
     return page("Review reports", body, app_title="Community Issue Reporter")
-
 
 @router.get("/reports/{report_id}")
 def review(request: Request, report_id: int):
@@ -204,9 +208,9 @@ def review(request: Request, report_id: int):
           <button class="ggds-button" type="submit">Record decision</button></form>"""
     audit = "".join(f'<li>{e(x["at"])}: {e(x["username"])} changed {e(x["before_status"])} to {e(x["after_status"])} — {e(x["note"])}</li>' for x in history)
     body = f"""<p><a href="/staff/reports">Back to reports</a></p><h1>Report #{report_id}: {e(row["title"])}</h1>
-      <dl><dt>Category</dt><dd>{e(row["category"])}</dd><dt>Location</dt><dd>{e(row["location"])}</dd>
-      <dt>Description</dt><dd>{e(row["description"])}</dd><dt>Status</dt><dd>{e(row["status"])}</dd></dl>
-      {controls}<h2>Review history</h2><ul>{audit}</ul>"""
+      <div class="cir-submit"><section class="panel"><h2>Report details</h2><dl><dt>Category</dt><dd>{e(row["category"])}</dd><dt>Location</dt><dd>{e(row["location"])}</dd>
+      <dt>Description</dt><dd>{e(row["description"])}</dd><dt>Status</dt><dd>{e(row["status"])}</dd></dl></section>
+      <section aria-label="Decision and history">{controls}<h2>Review history</h2>{f"<ul class='cir-timeline'>{audit}</ul>" if audit else "<p>No decisions recorded yet.</p>"}</section></div>"""
     return page("Review report", body, app_title="Community Issue Reporter")
 
 

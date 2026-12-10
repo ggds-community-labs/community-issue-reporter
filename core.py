@@ -19,9 +19,9 @@ def db():
 
 def e(value): return html.escape(str(value or ""),quote=True)
 
-def page(title, body, *, app_title):
+def page(title, body, *, app_title, status_code=200):
     styles = '<link rel="stylesheet" href="/static/ggds.min.css">' if (ROOT/'static'/'ggds.min.css').exists() else ''
-    return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>{e(title)} · {e(app_title)}</title>{styles}<link rel="stylesheet" href="/static/app.css"></head><body><a class="ggds-skip-link" href="#main">Skip to main content</a><header class="site-header"><strong>{e(app_title)}</strong><nav aria-label="Main navigation"><a href="/">Home</a></nav></header><main id="main"><p class="hint">Independent open-source service · Not an official Government of Ghana website.</p>{body}</main><footer class="site-footer"><small>Built with GGDS components where available. Unofficial service. Do not submit sensitive data during development.</small></footer></body></html>""",headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; style-src 'self'; img-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"})
+    return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>{e(title)} · {e(app_title)}</title>{styles}<link rel="stylesheet" href="/static/app.css"></head><body><a class="ggds-skip-link" href="#main">Skip to main content</a><header class="site-header"><strong>{e(app_title)}</strong><nav aria-label="Main navigation"><a href="/#community-board">Community board</a> <a href="/#submit-report">Report an issue</a></nav></header><main id="main"><p class="hint">Independent open-source service · Not an official Government of Ghana website.</p>{body}</main><footer class="site-footer"><small>Built with GGDS components where available. Unofficial service. Do not submit sensitive data during development.</small></footer></body></html>""",status_code=status_code,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; style-src 'self'; img-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"})
 
 # First-slice abuse controls. Keep the parsed request body bounded even when
 # Content-Length is absent, forged, or the request is transferred in chunks.
@@ -50,9 +50,9 @@ async def read_small_form(request: Request):
         raise HTTPException(403, "Cross-site form submission blocked")
     body = bytearray()
     async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > FORM_MAX_BYTES:
+        if len(chunk) > FORM_MAX_BYTES - len(body):
             raise HTTPException(413, "Form too large")
+        body.extend(chunk)
     try:
         parsed = parse_qs(body.decode("utf-8"), keep_blank_values=True,
                           max_num_fields=8, encoding="utf-8", errors="strict")
