@@ -291,3 +291,112 @@ main>p.hint:first-child {
  .cir-report {transition:none}
  .cir-report:hover {transform:none}
 }
+
+
+/* Civic product pass — reusable GGDS controls with expressive, restrained product accents.
+   Colour stays inside meaningful cards, charts and actions; no decorative flag bands. */
+:root {
+  --cir-coral:#ce1126;
+  --cir-solar:#fcd116;
+  --cir-forest:#006b3f;
+  --cir-cobalt:#005f8f;
+  --cir-warm-paper:#fff9e8;
+}
+body{font-kerning:normal}
+h1,h2,h3{letter-spacing:-.045em;text-wrap:balance}
+.cir-kicker{letter-spacing:.1em}
+.cir-dashboard{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);
+  gap:16px;
+  margin-top:18px;
+}
+.cir-dashboard>.panel{
+  border-color:#e0e6ea;
+  border-radius:14px;
+  box-shadow:0 8px 26px #14213d0a;
+  padding:clamp(18px,2.4vw,27px);
+  min-width:0;
+}
+.cir-panel-heading{
+  display:flex;justify-content:space-between;align-items:flex-start;
+  flex-wrap:wrap;gap:8px;margin-bottom:18px
+}
+.cir-panel-heading h2{font-size:clamp(1.12rem,1.6vw,1.42rem);margin:0}
+.cir-panel-heading .cir-kicker{font-size:.65rem;margin-bottom:6px}
+.cir-panel-heading>a{font-size:.78rem;font-weight:700;color:var(--cir-cobalt);min-height:32px;display:inline-flex;align-items:center}
+.cir-panel-count{
+  font-size:.65rem;letter-spacing:.02em;font-weight:720;
+  border:1px solid #e4e9eb;border-radius:30px;background:#f6f8f9;
+  padding:6px 10px;color:#4f5d6c;white-space:nowrap
+}
+.cir-distribution ul,.cir-activity ol{list-style:none;margin:0;padding:0}
+.cir-distribution li{
+  display:grid;grid-template-columns:90px minmax(0,1fr) 20px;
+  align-items:center;gap:13px;margin:0;padding:9px 0;
+  border-top:1px solid #eef1f3;
+  font-size:.77rem
+}
+.cir-distribution li>span{font-weight:650}
+.cir-distribution li>strong{text-align:right;font-size:.8rem;font-variant-numeric:tabular-nums}
+.cir-distribution progress{display:block;width:100%;height:9px;overflow:hidden;appearance:none;border:0;border-radius:8px;background:#e9eef0}
+.cir-distribution progress::-webkit-progress-bar{background:#e9eef0;border-radius:8px}
+.cir-distribution progress::-webkit-progress-value{background:var(--cir-cobalt);border-radius:8px}
+.cir-distribution progress::-moz-progress-bar{background:var(--cir-cobalt);border-radius:8px}
+.cir-distribution li:nth-child(2) progress::-webkit-progress-value{background:var(--cir-forest)}
+.cir-distribution li:nth-child(3) progress::-webkit-progress-value{background:#d5a600}
+.cir-distribution li:nth-child(4) progress::-webkit-progress-value{background:var(--cir-coral)}
+.cir-distribution li:nth-child(5) progress::-webkit-progress-value{background:#4565d9}
+.cir-activity ol li{display:flex;align-items:flex-start;gap:11px;border-top:1px solid #edf1f3;padding:11px 0}
+.cir-activity ol li>div{flex:1;min-width:0}
+.cir-activity li small{display:block;font-size:.65rem;color:#677589;margin-bottom:4px}
+.cir-activity li a{display:inline-block;font-size:.83rem;line-height:1.43;color:var(--cir-ink);font-weight:720;text-decoration:none}
+.cir-activity li a:hover{text-decoration:underline}
+.cir-activity li>.ggds-tag{flex:none;font-size:.64rem}
+.cir-activity-dot{width:8px;height:8px;background:var(--cir-cobalt);border-radius:50%;flex:none;margin-top:8px;box-shadow:0 0 0 4px #eaf5fa}
+.cir-activity li:nth-child(2n) .cir-activity-dot{background:var(--cir-forest);box-shadow:0 0 0 4px #e8f5ed}
+.cir-activity li:nth-child(3n) .cir-activity-dot{background:#d7a500;box-shadow:0 0 0 4px #fff7d9}
+.cir-form-intro{border-bottom:1px solid #e5e9ed;padding-bottom:15px;margin-bottom:18px}
+.cir-form-intro h3{font-size:1.18rem;margin:10px 0 7px}
+.cir-form-intro p{font-size:.77rem;color:var(--cir-muted);margin:0}
+.cir-form-index{display:inline-block;background:var(--cir-solar);color:#263044;
+  padding:5px 9px;border-radius:5px;font-size:.68rem;letter-spacing:.055em;font-weight:780}
+.cir-data-note{font-size:.75rem;line-height:1.55;color:#525f6c;background:#f5f7f8;border-radius:8px;padding:13px 14px;margin-top:15px}
+.cir-data-note a{font-weight:750}
+.cir-receipt{border-left:4px solid var(--cir-forest)}
+.cir-receipt h2{margin-top:16px;font-size:1.6rem}
+.cir-withdraw{max-width:42rem;margin:14px 0;border:1px solid #f0c9c9;background:#fffafa;border-radius:12px}
+.cir-withdraw h2{font-size:1.15rem}
+.cir-withdraw p{font-size:.85rem;color:#626c75;line-height:1.6}
+.cir-confirm{display:flex;align-items:center;gap:10px;margin:14px 0;font-size:.83rem}
+.cir-confirm input{height:19px!important;width:19px!important;min-height:19px!important;flex:none;accent-color:var(--cir-coral)}
+.cir-withdraw button{max-width:100%;font-size:.78rem}
+.cir-privacy{max-width:49rem;margin:0 auto;padding:clamp(10px,3vw,26px) 0}
+.cir-privacy>h1{font-size:clamp(2rem,4vw,2.9rem);line-height:1.1;letter-spacing:-.06em}
+.cir-privacy>.cir-lead{max-width:60ch;line-height:1.7}
+.cir-privacy>.panel{margin:14px 0;padding:clamp(18px,2vw,26px)}
+.cir-privacy .panel h2{font-size:1.17rem;margin-bottom:10px}
+.cir-privacy .panel p{line-height:1.68;color:#435264;font-size:.89rem}
+.cir-privacy>.panel:nth-of-type(2){border-left:4px solid var(--cir-cobalt)}
+.cir-privacy>.panel:nth-of-type(3){border-left:4px solid var(--cir-forest)}
+.cir-status-nav{gap:7px;margin:18px 0;padding:0}
+.cir-status-nav a{border-radius:9px;padding:7px 13px;gap:10px;color:#394657;text-decoration:none}
+.cir-status-nav a span{font-weight:800;font-variant-numeric:tabular-nums}
+.cir-status-nav a[aria-current=page]{background:#e6f2f8;border-color:#a4cddd;color:#005f8f}
+.cir-queue .panel{border-radius:10px;padding:18px;border-left:3px solid var(--cir-cobalt)}
+.cir-queue .panel h3{font-size:1rem;margin:8px 0}
+.cir-queue .panel .hint{font-size:.75rem}
+@media(max-width:64rem){
+  .cir-dashboard{grid-template-columns:1fr}
+}
+@media(max-width:42rem){
+  .cir-dashboard{gap:11px;margin-top:11px}
+  .cir-dashboard>.panel{padding:18px}
+  .cir-panel-heading{margin-bottom:11px}
+  .cir-distribution li{grid-template-columns:81px minmax(0,1fr) 20px;gap:9px}
+  .cir-activity li>.ggds-tag{font-size:.58rem}
+  .cir-status-nav{flex-wrap:nowrap;overflow-x:auto;padding-bottom:7px;scrollbar-width:thin}
+  .cir-status-nav li{flex:none}
+  .cir-status-nav a{white-space:nowrap}
+  .cir-receipt h2{font-size:1.32rem}
+}
