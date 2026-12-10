@@ -18,6 +18,10 @@ def init():
             status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL)''')
 init()
 
+from moderation import router as staff_router, initialize as initialize_staff
+initialize_staff()
+app.include_router(staff_router)
+
 @app.get('/')
 def home(q: str = '', category: str = 'All', page_num: int = 1):
     """Public-only search and pagination; no client-side JavaScript."""
