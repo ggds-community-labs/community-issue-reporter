@@ -91,3 +91,6 @@ def limit_submission(request: Request, endpoint: str):
                                 headers={"Retry-After": str(RATE_WINDOW_SECONDS)})
         connection.execute("INSERT INTO submission_limits(client_key, created_at) VALUES(?,?)",
                            (key, now))
+
+def bind_static(app):
+    app.mount('/static',StaticFiles(directory=ROOT/'static'),name='static')
