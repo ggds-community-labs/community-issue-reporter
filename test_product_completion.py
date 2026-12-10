@@ -52,6 +52,16 @@ def test_private_owner_can_withdraw_and_redact_even_after_verification():
         assert row
         issue_id = row["id"]
         connection.execute("UPDATE reports SET status='verified' WHERE id=?", (issue_id,))
+        reviewer_id = connection.execute(
+            "INSERT INTO staff_users(username,password_hash,role,disabled) VALUES(?,?,?,?)",
+            ("privacy-reviewer-" + unique, "test-only-disabled", "reviewer", 1)
+        ).lastrowid
+        connection.execute("""INSERT INTO moderation_audit
+            (report_id,actor_id,before_status,after_status,note,at)
+            VALUES(?,?,?,?,?,?)""",
+            (issue_id, reviewer_id, "pending", "verified",
+             "Private review note mentions " + unique, "2026-12-10T10:00:00+00:00"))
+
     assert title in client.get("/").text
     assert client.get(f"/issues/{issue_id}").status_code == 200
 
@@ -78,6 +88,14 @@ def test_private_owner_can_withdraw_and_redact_even_after_verification():
         assert row["title"] == "Withdrawn by reporter"
         assert row["description"] == "[redacted]"
         assert row["location"] == "[redacted]"
+        history = connection.execute(
+            "SELECT before_status,after_status,note FROM moderation_audit WHERE report_id=?",
+            (issue_id,)
+        ).fetchone()
+        assert history["before_status"] == "pending"
+        assert history["after_status"] == "verified"
+        assert history["note"] == "[redacted on withdrawal]"
+
 
     repeat = client.post(receipt + "/withdraw", data={"confirm":"withdraw"}, follow_redirects=False)
     assert repeat.status_code == 303
