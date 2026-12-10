@@ -31,6 +31,49 @@ CATEGORIES = ('Road', 'Water', 'Streetlight', 'Drainage', 'Other')
 PAGE_SIZE = 12
 
 
+def seed_demo():
+    """Explicit, idempotent synthetic fixtures. Never called by normal startup."""
+    examples = (
+        ('Road','Road surface broken near Alder Lane','Alder Ward','in_progress','2026-12-08'),
+        ('Water','Low water pressure at the practice market','Lantern Ward','verified','2026-12-07'),
+        ('Drainage','Storm channel blocked at the demo footbridge','Mosaic Ward','in_progress','2026-12-06'),
+        ('Streetlight','Two lights out along Trial Avenue','Alder Ward','verified','2026-12-05'),
+        ('Road','Raised paving at the example bus stop','Kite Ward','resolved','2026-12-04'),
+        ('Water','Shared training tap flows again','Mosaic Ward','resolved','2026-12-03'),
+        ('Drainage','Standing water beside the rehearsal library','Lantern Ward','verified','2026-12-02'),
+        ('Other','Loose handrail beside the training steps','Kite Ward','verified','2026-12-01'),
+        ('Streetlight','Broken practice lamp repaired at the mock square','Alder Ward','resolved','2026-11-30'),
+        ('Road','Loose gravel on the mock cycle route','Kite Ward','in_progress','2026-11-29'),
+        ('Other','Accessibility ramp damaged beside example hall','Mosaic Ward','pending','2026-12-08'),
+        ('Water','Leak reported near practice clinic','Lantern Ward','pending','2026-12-07'),
+    )
+    with db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute("""INSERT OR IGNORE INTO staff_users(username,password_hash,role,disabled)
+            VALUES ('demo-seed','','reviewer',1)""")
+        actor = conn.execute("SELECT id FROM staff_users WHERE username='demo-seed' AND disabled=1").fetchone()
+        if actor is None:
+            raise RuntimeError('The reserved demo reviewer name is already in use.')
+        for category,title,location,status,created in examples:
+            if conn.execute("SELECT 1 FROM reports WHERE title=? AND location=?", (title,location)).fetchone():
+                continue
+            report_id = conn.execute("""INSERT INTO reports(token,category,title,description,location,status,created_at)
+                VALUES (?,?,?,?,?,?,?)""", (secrets.token_urlsafe(24),category,title,
+                'Fictional test fixture. No actual location, person or incident is represented.',
+                location,status,f'{created}T09:00:00+00:00')).lastrowid
+            if status == 'pending':
+                continue
+            transitions = ('verified',) if status == 'verified' else ('verified',status)
+            previous = 'pending'
+            for index, next_status in enumerate(transitions):
+                conn.execute("""INSERT INTO moderation_audit(report_id,actor_id,before_status,after_status,note,at)
+                    VALUES (?,?,?,?,?,?)""", (report_id,actor['id'],previous,next_status,
+                    'Synthetic review event for the demo fixture.',f'{created}T{10+index}:00:00+00:00'))
+                previous = next_status
+
+
+
+
 def badge(status):
     label, tone, _ = STATUSES[status]
     return f'<span class="ggds-tag ggds-tag--{tone}">{label}</span>'

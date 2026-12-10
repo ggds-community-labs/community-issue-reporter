@@ -33,3 +33,16 @@ def test_form_errors_annotate_controls_and_preserve_escaped_fields():
     assert 'href="#title"' in bad.text and 'id="title-error"' in bad.text
     assert 'aria-invalid="true"' in bad.text and 'value="&lt;x&gt;"' in bad.text
     assert bad.headers['cache-control'] == 'no-store'
+
+
+def test_demo_seed_is_explicit_idempotent_and_keeps_pending_hidden():
+    from app import seed_demo
+    seed_demo()
+    seed_demo()
+    with db() as con:
+        rows = con.execute("SELECT status,COUNT(*) FROM reports WHERE location IN ('Alder Ward','Lantern Ward','Kite Ward','Mosaic Ward') GROUP BY status").fetchall()
+        assert dict(rows) == {'verified':4, 'in_progress':3, 'resolved':3, 'pending':2}
+        assert con.execute("SELECT disabled FROM staff_users WHERE username='demo-seed'").fetchone()[0] == 1
+    board = TestClient(app).get('/').text
+    assert 'Road surface broken near Alder Lane' in board
+    assert 'Leak reported near practice clinic' not in board
