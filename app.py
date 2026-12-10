@@ -345,3 +345,8 @@ async def withdraw(request: Request, token: str):
                     description='[redacted]', location='[redacted]'
                 WHERE token=?""", (token,))
     return RedirectResponse('/track/' + token, status_code=303)
+
+
+# Preview fixtures and a demo reviewer are installed only in explicit preview mode.
+from preview import configure_preview
+configure_preview(app, seed_demo)
