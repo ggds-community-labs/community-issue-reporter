@@ -35,6 +35,8 @@ python moderation.py list-users
 
 Passwords are prompted via secure interactive input. Create no default or guest reviewers. The authenticated reviewer queue is at \`/staff/reports\`, role-restricted audit at \`/staff/audit\`.
 
+For everyday password changes, sign into the authenticated review desk and open **My account** (`/staff/account`). Enter the current password and a unique replacement (12+ characters); successful rotation revokes **every existing session** and sends the operator back to staff sign-in. The administrator can review pending submissions using the queue's status, category and title/landmark filters. Queues show 20 records per page, with oldest reports accessible by paging. These are server-rendered controls that work without client JavaScript.
+
 For immediate offboarding or suspected compromise:
 
 \`\`\`sh
