@@ -9,6 +9,7 @@
 - [x] Receipt-based withdrawal, full title/description/landmark redaction, public unlisting.
 - [x] Staff-only sign-in, password hashing, hashed sessions, CSRF, status transition audit.
 - [x] Operator account provisioning, credential rotation, session revocation and reviewer offboarding.
+- [x] Authenticated owner review desk with status/category filters, bounded search and pagination; owner password-rotation page invalidates all sessions.
 - [x] Basic per-client throttling and malformed-form rejection.
 - [x] Draft privacy-information page, runbook and regression test coverage.
 
