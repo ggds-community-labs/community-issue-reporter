@@ -2,6 +2,7 @@
 import html
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from fastapi import Request, HTTPException
 from fastapi.responses import HTMLResponse
@@ -10,12 +11,39 @@ from fastapi.staticfiles import StaticFiles
 ROOT=Path(__file__).resolve().parent
 DB_PATH=Path(os.environ.get("APP_DB", str(ROOT / "data" / "app.sqlite3")))
 
+def validate_hosted_environment():
+    """Never permit a hosted Vercel instance to silently use a local disk."""
+    if os.environ.get("VERCEL") == "1" or os.environ.get("VERCEL_ENV"):
+        if os.environ.get("VERCEL_ENV") != "preview":
+            raise RuntimeError("Only protected preview deployments are supported")
+        if os.environ.get("APP_PREVIEW_MODE") != "1":
+            raise RuntimeError("Hosted preview must enable synthetic-only access")
+        if not os.environ.get("APP_POSTGRES_URL"):
+            raise RuntimeError("Hosted preview requires a dedicated PostgreSQL database")
+        if len(os.environ.get("APP_RATE_SECRET", "")) < 32:
+            raise RuntimeError("Hosted preview requires a persistent rate secret")
+        if os.environ.get("APP_ALLOW_INSECURE_LOCAL_COOKIES") == "1":
+            raise RuntimeError("Insecure cookies are forbidden on hosted previews")
+
+validate_hosted_environment()
+
+@contextmanager
 def db():
+    url = os.environ.get("APP_POSTGRES_URL")
+    if url:
+        from postgres_store import connect
+        with connect(url) as con:
+            yield con
+        return
     DB_PATH.parent.mkdir(parents=True,exist_ok=True)
     con=sqlite3.connect(DB_PATH,timeout=10)
-    con.row_factory=sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
-    return con
+    try:
+        con.row_factory=sqlite3.Row
+        con.execute("PRAGMA journal_mode=WAL")
+        with con:
+            yield con
+    finally:
+        con.close()
 
 def e(value): return html.escape(str(value or ""),quote=True)
 
