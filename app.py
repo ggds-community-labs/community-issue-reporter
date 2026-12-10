@@ -336,7 +336,7 @@ async def withdraw(request: Request, token: str):
         raise HTTPException(422, "Please confirm withdrawal using the private receipt")
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT status FROM reports WHERE token=?", (token,)).fetchone()
+        row = conn.execute("SELECT id,status FROM reports WHERE token=?", (token,)).fetchone()
         if not row:
             raise HTTPException(404, "Tracking link not found")
         if row["status"] != "withdrawn":
@@ -344,6 +344,10 @@ async def withdraw(request: Request, token: str):
                 UPDATE reports SET status='withdrawn', title='Withdrawn by reporter',
                     description='[redacted]', location='[redacted]'
                 WHERE token=?""", (token,))
+            # Keep the event history (who reviewed, when, and the status change),
+            # but do not retain free-form reviewer notes containing personal details.
+            conn.execute("""UPDATE moderation_audit SET note='[redacted on withdrawal]'
+                WHERE report_id=?""", (row["id"],))
     return RedirectResponse('/track/' + token, status_code=303)
 
 
