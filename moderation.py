@@ -19,13 +19,14 @@ COOKIE = "cir_staff"
 LOGIN_NONCE_COOKIE = "cir_staff_login_nonce"
 TTL = 8 * 3600
 ROLES = ("admin", "reviewer")
-STATES = ("pending", "verified", "in_progress", "resolved", "rejected")
+STATES = ("pending", "verified", "in_progress", "resolved", "rejected", "withdrawn")
 NEXT = {
     "pending": ("verified", "rejected"),
     "verified": ("in_progress", "resolved", "rejected"),
     "in_progress": ("resolved", "rejected"),
     "resolved": (),
     "rejected": (),
+    "withdrawn": (),
 }
 _SECRET = os.environ.get("APP_RATE_SECRET") or secrets.token_hex(32)
 
@@ -76,6 +77,52 @@ def create_user(name, password, role):
     with db() as con:
         con.execute("INSERT INTO staff_users(username,password_hash,role) VALUES(?,?,?)",
                     (name, password_hash(password), role))
+
+
+def _staff_user(name):
+    name = name.strip().casefold()
+    if not re.fullmatch(r"[a-z0-9._-]{3,64}", name):
+        raise ValueError("Invalid staff username")
+    return name
+
+
+def list_users():
+    """Local operator-only roster; never exposed through the public app."""
+    with db() as con:
+        return [dict(row) for row in con.execute(
+            "SELECT username,role,disabled FROM staff_users ORDER BY role,username")]
+
+
+def disable_user(name):
+    """Offboard a user immediately, revoking all sessions."""
+    name = _staff_user(name)
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        user = con.execute("SELECT id,role,disabled FROM staff_users WHERE username=?", (name,)).fetchone()
+        if not user:
+            raise ValueError("Staff account not found")
+        if user["role"] == "admin" and not user["disabled"]:
+            active = con.execute(
+                "SELECT COUNT(*) FROM staff_users WHERE role='admin' AND disabled=0").fetchone()[0]
+            if active <= 1:
+                raise ValueError("Cannot disable the last enabled administrator")
+        con.execute("UPDATE staff_users SET disabled=1 WHERE id=?", (user["id"],))
+        con.execute("DELETE FROM staff_sessions WHERE user_id=?", (user["id"],))
+
+
+def reset_password(name, password):
+    """Rotate credentials and revoke existing sessions in one transaction."""
+    name = _staff_user(name)
+    if not 12 <= len(password) <= 1024:
+        raise ValueError("Password must be 12-1024 characters")
+    new_hash = password_hash(password)
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        user = con.execute("SELECT id FROM staff_users WHERE username=?", (name,)).fetchone()
+        if not user:
+            raise ValueError("Staff account not found")
+        con.execute("UPDATE staff_users SET password_hash=? WHERE id=?", (new_hash, user["id"]))
+        con.execute("DELETE FROM staff_sessions WHERE user_id=?", (user["id"],))
 
 
 def _cookie_secure(request):
@@ -164,28 +211,95 @@ async def login(request: Request):
 
 
 @router.get("/reports")
-def reports(request: Request, status: str = "pending"):
+def reports(request: Request, status: str = "pending", category: str = "All",
+            q: str = "", page_num: int = 1):
+    """Private, bounded triage queue. All filters are parameterised and paginated."""
     actor = staff(request)
-    if status not in STATES:
-        raise HTTPException(422, "Invalid status")
+    categories = ("All", "Road", "Water", "Streetlight", "Drainage", "Other")
+    if (status not in STATES or category not in categories or len(q) > 80
+            or page_num < 1 or page_num > 10000):
+        raise HTTPException(422, "Invalid queue filters")
+    terms = ["status=?"]
+    params = [status]
+    if category != "All":
+        terms.append("category=?")
+        params.append(category)
+    if q:
+        pattern = '%' + q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+        terms.append("(title LIKE ? ESCAPE '\\' OR location LIKE ? ESCAPE '\\')")
+        params.extend((pattern, pattern))
+    predicate = " AND ".join(terms)
+    page_size = 20
     with db() as con:
         counts = dict(con.execute("SELECT status,COUNT(*) FROM reports GROUP BY status").fetchall())
-        rows = con.execute("SELECT id,title,category,location,status,created_at FROM reports WHERE status=? ORDER BY id DESC LIMIT 50",
-                           (status,)).fetchall()
+        total = con.execute("SELECT COUNT(*) FROM reports WHERE " + predicate, params).fetchone()[0]
+        rows = con.execute(
+            "SELECT id,title,category,location,status,created_at "
+            "FROM reports WHERE " + predicate + " ORDER BY id DESC LIMIT ? OFFSET ?",
+            (*params, page_size, (page_num - 1) * page_size)
+        ).fetchall()
     tabs = "".join(
-        f'<li><a href="/staff/reports?status={s}"{" aria-current=page" if s==status else ""}>{e(s.replace("_", " ").capitalize())} <span>{counts.get(s,0)}</span></a></li>'
+        f'<li><a href="/staff/reports?status={s}"{" aria-current=page" if s==status else ""}>'
+        f'{e(s.replace("_", " ").capitalize())} <span>{counts.get(s,0)}</span></a></li>'
         for s in STATES)
+    category_options = "".join(
+        f'<option value="{e(c)}"{" selected" if c==category else ""}>{e(c)}</option>'
+        for c in categories)
     items = "".join(
-        f'<li class="panel"><span class="cir-kicker">{e(row["category"])} · Report {row["id"]}</span><h3><a href="/staff/reports/{row["id"]}">{e(row["title"])}</a></h3>'
-        f'<p class="hint">{e(row["location"])} · {e(row["created_at"][:10])}</p></li>' for row in rows)
-    results = f'<ul class="cir-report-grid cir-queue">{items}</ul>' if rows else '<div class="panel"><p>No reports need review in this category.</p></div>'
-    body = f"""<header class="cir-hero cir-detail"><div><p class="cir-kicker">Restricted workspace</p><h1>Review community reports</h1>
-      <p>Signed in as {e(actor['username'])} ({e(actor['role'])}). Check reports before they appear on the public board.</p></div>
-      <form action="/staff/logout" method="post"><input type="hidden" name="csrf" value="{e(actor['csrf'])}">
-      <button class="ggds-button ggds-button--secondary" type="submit">Sign out</button></form></header>
-      <nav aria-label="Report status filters"><ul class="cir-status-nav">{tabs}</ul></nav>
-      <h2>{e(status.replace('_',' ').capitalize())} reports</h2><p>Showing {len(rows)} of {counts.get(status,0)} in this queue.</p>{results}"""
+        f'<li class="panel"><span class="cir-kicker">{e(row["category"])} · Report {row["id"]}</span>'
+        f'<h3><a href="/staff/reports/{row["id"]}">{e(row["title"])}</a></h3>'
+        f'<p class="hint">{e(row["location"])} · {e(row["created_at"][:10])}</p>'
+        f'<div class="cir-queue-action"><a href="/staff/reports/{row["id"]}">Review report →</a></div></li>'
+        for row in rows)
+    results = (f'<ul class="cir-report-grid cir-queue">{items}</ul>' if rows else
+               '<div class="panel cir-empty"><h3>No matching reports</h3>'
+               '<p>Try another category or search term. The selected queue may be empty.</p></div>')
+    pagination = []
+    from urllib.parse import urlencode
+    for n, label in ((page_num - 1, "Previous"), (page_num + 1, "Next")):
+        if n < 1 or (n > page_num and page_num * page_size >= total):
+            continue
+        query = urlencode({"status": status, "category": category, "q": q, "page_num": n})
+        pagination.append(f'<a href="/staff/reports?{e(query)}">{label} page</a>')
+    pager = ('<nav class="cir-queue-pager" aria-label="Queue pagination">' +
+             " ".join(pagination) + '</nav>') if pagination else ''
+    page_count = max(1, (total + page_size - 1) // page_size)
+    status_label = status.replace("_", " ").capitalize()
+    body = f"""<header class="cir-hero cir-detail cir-staff-hero"><div>
+        <p class="cir-kicker">Restricted workspace / Review desk</p><h1>Community review desk</h1>
+        <p class="cir-lead">Review submissions, record decisions and follow up with your community.</p>
+        <p class="cir-staff-ident">Signed in as <strong>{e(actor['username'])}</strong> · {e(actor['role'])}</p></div>
+        <div class="cir-staff-actions"><a href="/staff/account">My account</a>
+          {('<a href="/staff/audit">Audit log</a>' if actor['role']=='admin' else '')}
+          <form action="/staff/logout" method="post">
+            <input type="hidden" name="csrf" value="{e(actor['csrf'])}">
+            <button class="ggds-button ggds-button--secondary" type="submit">Sign out</button>
+          </form></div></header>
+        <section class="cir-triage-stats" aria-label="Review queue summary">
+           <div><small>Awaiting review</small><strong>{counts.get('pending',0)}</strong><span>Private submissions</span></div>
+           <div><small>Verified</small><strong>{counts.get('verified',0)}</strong><span>On public board</span></div>
+           <div><small>In progress</small><strong>{counts.get('in_progress',0)}</strong><span>Tracked updates</span></div>
+           <div><small>Resolved</small><strong>{counts.get('resolved',0)}</strong><span>Marked complete</span></div>
+        </section>
+        <section aria-labelledby="queue-title" class="cir-review-workspace">
+        <div class="cir-queue-title"><div><p class="cir-kicker">01 / Triage</p>
+          <h2 id="queue-title">Review incoming reports</h2></div>
+          <span class="cir-panel-count">{counts.get('pending',0)} awaiting review</span></div>
+        <nav aria-label="Report status filters"><ul class="cir-status-nav">{tabs}</ul></nav>
+        <form method="get" action="/staff/reports" class="panel cir-queue-filters" aria-label="Filter review queue">
+          <input type="hidden" name="status" value="{e(status)}">
+          <label for="staff-search">Find a report
+             <input id="staff-search" class="ggds-input" name="q" type="search"
+                    maxlength="80" value="{e(q)}" placeholder="Title or public landmark"></label>
+          <label for="staff-category">Issue type
+             <select id="staff-category" class="ggds-select" name="category">{category_options}</select></label>
+          <button class="ggds-button" type="submit">Apply filters</button>
+          <a href="/staff/reports?status={e(status)}">Clear</a>
+        </form>
+        <p class="cir-results" role="status">{total} {e(status_label.lower())} report{"s" if total != 1 else ""} matching · Page {page_num} of {page_count}</p>
+        {results}{pager}</section>"""
     return page("Review reports", body, app_title="Community Issue Reporter")
+
 
 @router.get("/reports/{report_id}")
 def review(request: Request, report_id: int):
@@ -239,6 +353,69 @@ async def decide(request: Request, report_id: int):
     return RedirectResponse(f"/staff/reports/{report_id}", status_code=303)
 
 
+@router.get("/account")
+def account(request: Request):
+    actor = staff(request)
+    body = f"""<div class="cir-account"><p class="cir-kicker">Restricted workspace / Settings</p>
+    <p><a href="/staff/reports">← Back to review desk</a></p>
+    <h1>Protect your account.</h1>
+    <p class="cir-lead">You are signed in as <strong>{e(actor['username'])}</strong> ({e(actor['role'])}).
+    Change your password here whenever you suspect another person may have access.</p>
+    <div class="cir-submit">
+      <section class="panel cir-account-note" aria-label="Account security">
+        <p class="cir-form-index">SECURITY</p><h2>Your account, your responsibility.</h2>
+        <ul><li>Use a unique passphrase that you do not reuse elsewhere.</li>
+        <li>Changing it signs you out on every device.</li>
+        <li>Do not share your sign-in details or private review links.</li>
+        <li>Only the trusted operator can recover a locked account.</li></ul>
+      </section>
+      <form class="panel cir-form" method="post" action="/staff/account/password" aria-label="Change staff password">
+        <input type="hidden" name="csrf" value="{e(actor['csrf'])}">
+        <h2>Change password</h2>
+        <label class="ggds-label" for="current-password">Current password</label>
+        <input class="ggds-input" id="current-password" type="password" name="current"
+               autocomplete="current-password" required>
+        <label class="ggds-label" for="new-password">New password (at least 12 characters)</label>
+        <input class="ggds-input" id="new-password" type="password" name="new"
+               autocomplete="new-password" minlength="12" maxlength="1024" required>
+        <label class="ggds-label" for="confirm-password">Confirm new password</label>
+        <input class="ggds-input" id="confirm-password" type="password" name="confirm"
+               autocomplete="new-password" minlength="12" maxlength="1024" required>
+        <button type="submit" class="ggds-button">Update password and sign out</button>
+      </form>
+    </div></div>"""
+    return page("Account security", body, app_title="Community Issue Reporter")
+
+
+@router.post("/account/password")
+async def account_password(request: Request):
+    actor = staff(request)
+    fields = await read_small_form(request)
+    csrf_check(fields, actor["csrf"])
+    old_password = fields.get("current", "")
+    new_password = fields.get("new", "")
+    confirmation = fields.get("confirm", "")
+    if (len(old_password) > 1024 or not 12 <= len(new_password) <= 1024
+            or new_password != confirmation or new_password == old_password):
+        raise HTTPException(422, "Enter a new, matching passphrase of at least 12 characters")
+    # Verify under the write transaction so an offboard/password reset cannot race
+    # a stale authenticated session.
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        user = con.execute(
+            "SELECT password_hash,disabled FROM staff_users WHERE id=?", (actor["id"],)
+        ).fetchone()
+        if not user or user["disabled"] or not verify_password(old_password, user["password_hash"]):
+            raise HTTPException(403, "Current password is incorrect")
+        con.execute("UPDATE staff_users SET password_hash=? WHERE id=?",
+                    (password_hash(new_password), actor["id"]))
+        con.execute("DELETE FROM staff_sessions WHERE user_id=?", (actor["id"],))
+    response = RedirectResponse("/staff/login?updated=1", status_code=303)
+    response.delete_cookie(COOKIE, path="/staff")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @router.get("/audit")
 def admin_audit(request: Request):
     actor = staff(request)
@@ -267,11 +444,36 @@ async def logout(request: Request):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] != "add-user":
-        raise SystemExit("Usage: python moderation.py add-user USERNAME admin|reviewer")
-    username, role = sys.argv[2], sys.argv[3]
-    pw = getpass.getpass("Password (12+ characters): ")
-    if pw != getpass.getpass("Confirm password: "):
-        raise SystemExit("Passwords differ")
-    create_user(username, pw, role)
-    print("Staff user created.")
+    # Trusted-operator commands only. No secrets via argv or HTTP.
+    args = sys.argv[1:]
+    usage = ("Usage:\n"
+             "  python moderation.py list-users\n"
+             "  python moderation.py add-user USERNAME admin|reviewer\n"
+             "  python moderation.py disable-user USERNAME\n"
+             "  python moderation.py reset-password USERNAME")
+    if not args:
+        raise SystemExit(usage)
+    try:
+        initialize()
+        if args == ["list-users"]:
+            for user in list_users():
+                print(f'{user["username"]}\t{user["role"]}\t{"DISABLED" if user["disabled"] else "enabled"}')
+        elif len(args) == 3 and args[0] == "add-user":
+            new_password = getpass.getpass("Password (12+ characters): ")
+            if new_password != getpass.getpass("Confirm password: "):
+                raise ValueError("Passwords differ")
+            create_user(args[1], new_password, args[2])
+            print("Staff user created.")
+        elif len(args) == 2 and args[0] == "disable-user":
+            disable_user(args[1])
+            print("Staff user disabled; all sessions revoked.")
+        elif len(args) == 2 and args[0] == "reset-password":
+            new_password = getpass.getpass("New password (12+ characters): ")
+            if new_password != getpass.getpass("Confirm password: "):
+                raise ValueError("Passwords differ")
+            reset_password(args[1], new_password)
+            print("Password rotated; all sessions revoked.")
+        else:
+            raise SystemExit(usage)
+    except (ValueError, sqlite3.IntegrityError) as error:
+        raise SystemExit(str(error)) from error
