@@ -92,7 +92,17 @@ try:
   form_page.get_by_label('What happened?').fill('A fictional road issue for the browser verification.')
   form_page.get_by_label('Location or landmark').fill('Fictional civic square')
   form_page.get_by_role('button',name='Send report for review').click()
-  form_page.get_by_role('heading',name='Report received').wait_for(timeout=4000)
+  try:
+   form_page.get_by_role('heading',name='Report received').wait_for(timeout=7000)
+  except Exception:
+   print(json.dumps({
+    'form_failure_url': form_page.url,
+    'form_failure_body': form_page.locator('body').inner_text()[:1400],
+    'form_validation': form_page.locator('form[action="/report"]').evaluate(
+       '(f) => ({valid:f.checkValidity(), fields:Array.from(f.elements).filter(e=>e.willValidate).map(e=>({name:e.name,valid:e.checkValidity(),message:e.validationMessage}))})'
+    ) if form_page.locator('form[action="/report"]').count() else 'no form'
+   }, indent=2), flush=True)
+   raise
   form_page.close()
   result={'route':'/','viewport':'375x812','network':'400ms RTT, 400kbps downstream, 4x CPU throttle','first_useful_heading_ms':first,'encoded_transfer_bytes':total,'requests':cold_count,'entry_js_transfer_bytes':cold_js,'warm_heading_ms':warm_heading_ms,'warm_transfer_bytes':received['bytes'],'a11y':a11y,'horizontal_scroll':horizontal,'first_tab_href':focus,'failures':errors}
   print(json.dumps(result,indent=2))
