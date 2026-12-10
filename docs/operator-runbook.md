@@ -16,14 +16,21 @@
 - HTTPS and trusted reverse proxy configuration, including explicit trusted forwarded-host/IP handling, HSTS configured at the edge, and correct external origin in CSRF checks.
 - \`APP_ALLOW_INSECURE_LOCAL_COOKIES=1\` ONLY on loopback HTTP for local tests, never on a public network.
 
+## Interim operator (confirmed 10 December 2026)
+
+The project founder is the sole interim operator for this **independent prototype**. The founder may perform both administrator and reviewer roles during private, synthetic-only testing. This is not an official Ghana government service and does not imply a registered legal organisation or publicly appointed data controller.
+
+For production acceptance of real citizen reports, obtain a publishable operator identity and service contact, determine the responsible controller and data-protection obligations, document coverage for absences and potential conflicts of interest, and arrange independent security review. A second trusted administrator or recovery contact is strongly recommended before live intake. Do **not** place personal contact details or credentials in the repository.
+
 ## Operator identity and access
 
 Create an administrator on a trusted operator host:
 
 \`\`\`sh
 python moderation.py add-user trusted-admin admin
-python moderation.py add-user reviewer-one reviewer
 python moderation.py list-users
+# Add a separate reviewer when the actual roster expands:
+# python moderation.py add-user reviewer-one reviewer
 \`\`\`
 
 Passwords are prompted via secure interactive input. Create no default or guest reviewers. The authenticated reviewer queue is at \`/staff/reports\`, role-restricted audit at \`/staff/audit\`.
