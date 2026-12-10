@@ -185,7 +185,7 @@ def home(q: str = '', category: str = 'All', status: str = 'All', order: str = '
         query = urlencode({'q':q,'category':category,'status':status,'order':order,'page_num':n})
         links.append(f'<a href="/?{e(query)}#community-board">{label}</a>')
     pages = f'<nav class="cir-pages" aria-label="Report result pages">{" ".join(links)}</nav>' if links else ''
-    max_category = max(1, *category_counts.values())
+    max_category = max([1, *category_counts.values()])
     breakdown = ''.join(
         f'<li><span>{e(cat)}</span><progress aria-label="{e(cat)} public reports" max="{max_category}" value="{category_counts.get(cat,0)}">{category_counts.get(cat,0)}</progress><strong>{category_counts.get(cat,0)}</strong></li>'
         for cat in CATEGORIES)
@@ -201,6 +201,10 @@ def home(q: str = '', category: str = 'All', status: str = 'All', order: str = '
           <h2>Recently reviewed</h2></div><a href="/#community-board">View board ↗</a></div>
           {f'<ol>{latest}</ol>' if latest else '<p class="hint">Reviewed reports will appear here after staff verification.</p>'}
           </article></section>"""
+    # The editorial snapshot belongs to the unfiltered landing experience only.
+    # Filtered views must contain only matching results; no off-filter recent items.
+    if q or category != 'All' or status != 'All' or order != 'latest' or page_num != 1:
+        snapshot = ''
     body = f"""
     <section class="cir-hero"><div>
       <p class="cir-kicker">Local infrastructure · Community board</p>
