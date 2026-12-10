@@ -35,10 +35,10 @@ def configure_preview(app, seed_demo):
                 headers={"WWW-Authenticate": 'Basic realm="Community Labs private preview", charset="UTF-8"',
                          "Cache-Control": "no-store",
                          "X-Robots-Tag": "noindex, nofollow, noarchive",
-                         "Referrer-Policy": "no-referrer"},
+                         "Referrer-Policy": "strict-origin"},
             )
         response = await call_next(request)
         response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         response.headers["Cache-Control"] = "no-store"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Referrer-Policy"] = "strict-origin"
         return response
