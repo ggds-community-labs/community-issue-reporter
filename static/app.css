@@ -1,0 +1,13 @@
+/* Independent app layout only; official GGDS controls come from @ggds/css. */
+:root {color-scheme:light;font-family:var(--ggds-font-family-sans,system-ui,-apple-system,sans-serif);line-height:var(--ggds-line-height-body,1.5)}
+*{box-sizing:border-box}body{margin:0;color:var(--ggds-color-text,#17283a);background:var(--ggds-color-surface,#fff)}
+a{color:var(--ggds-color-link,#075a41)}.site-header{border-bottom:2px solid var(--ggds-color-brand-700,#117348);padding:1rem max(1rem,calc((100% - 60rem)/2))}
+main,.site-footer{max-width:60rem;margin:auto;padding:1rem}.site-footer{border-top:1px solid var(--ggds-color-border,#cbd5e1)}
+.stack>*+*{margin-top:1rem}.grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))}
+.panel{border:1px solid var(--ggds-color-border,#cbd5e1);border-radius:var(--ggds-radius-sm,.35rem);padding:1rem;min-width:0}
+input,textarea,select,button{font:inherit}input,textarea,select{display:block;width:100%;max-width:42rem;padding:.65rem;border:1px solid var(--ggds-color-border-strong,#64748b);border-radius:.2rem}
+textarea{min-height:6rem}label{display:block;font-weight:600;margin:.75rem 0 .25rem}button{min-height:44px;cursor:pointer}
+.action{display:inline-block;min-height:44px;text-decoration:none}.hint{color:var(--ggds-color-text-muted,#475569)}
+table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--ggds-color-border,#cbd5e1);text-align:left;padding:.65rem;vertical-align:top}
+.table-scroll{overflow:auto}svg,img{max-width:100%}p{overflow-wrap:anywhere}
+@media(max-width:30rem){.site-header,main,.site-footer{padding:1rem}h1{font-size:1.65rem}}

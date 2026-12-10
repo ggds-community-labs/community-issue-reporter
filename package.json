@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "scripts": {
+    "ggds:assets": "node tools/ggds-assets.mjs"
+  },
+  "dependencies": {
+    "@ggds/css": "0.5.0"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1"
+  }
+}
