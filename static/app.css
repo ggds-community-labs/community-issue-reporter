@@ -420,7 +420,7 @@ h1,h2,h3{letter-spacing:-.045em;text-wrap:balance}
 .cir-triage-stats>div{min-height:135px;border:1px solid #e0e5e9;border-radius:13px;padding:17px;display:flex;flex-direction:column;align-items:flex-start;gap:5px;background:white;box-shadow:0 7px 27px #14213d08}
 .cir-triage-stats small{font-weight:720;color:#465468;letter-spacing:.01em;font-size:.75rem}
 .cir-triage-stats strong{font-size:clamp(1.9rem,3vw,2.6rem);line-height:1.14;letter-spacing:-.07em;font-variant-numeric:tabular-nums;margin:7px 0}
-.cir-triage-stats span{font-size:.7rem;color:#556273}
+.cir-triage-stats span{font-size:.7rem;color:#3f4d5e}
 .cir-triage-stats>div:nth-child(1){background:#fcd116;border-color:#e8c322}
 .cir-triage-stats>div:nth-child(2){background:#e7f2f9;border-color:#d6e6ee}
 .cir-triage-stats>div:nth-child(3){background:#e6f4ec;border-color:#d4e5db}
