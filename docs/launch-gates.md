@@ -27,12 +27,12 @@ These checks describe **implemented behavior**, not evidence of security certifi
 - [ ] Establish a moderation SLA, appeals/escalation procedures, accessibility statement and contingency plan.
 - [ ] Human review of PR dependency stack and approval to merge/produce a public release.
 
-## Operating decisions to collect from the owner
+## Operator decision and outstanding information
 
-1. **Who will operate the service?** A named independent NGO, foundation or organisation, and a public contact channel.
+1. **Interim operator — confirmed:** The project founder will personally operate the independent prototype, serving as the initial administrator and reviewer. This does not create or imply a registered NGO, company, government partnership or legal designation. For public use, the operator must still establish a verifiable public contact, identity and applicable data-controller responsibilities.
 2. **Scope of regions and reports?** Ghana nationwide or selected districts; category taxonomy and urgent-issue disclaimers.
 3. **Data policy:** retention intervals, who may see original descriptions, deletion and incident-handling process.
-4. **Review personnel:** at least two named administrators and staff-reviewer roster; no credentials in PRs or chats.
+4. **Review personnel:** One founder-admin/reviewer is accepted for the closed synthetic prototype. Before public intake, name a backup administrator or recovery contact, set a coverage/abuse-response plan and document separation of duties or compensating audit controls. No credentials in PRs or chats.
 5. **Hosting:** provider and a durable storage/database/backup plan; confirm whether zero-cost limits can support it.
 6. **Public domain and branding:** distinguish this independent service clearly from official government channels.
 7. **Device validation:** a low-end Android phone and Ghana mobile network for the sign-off run.
