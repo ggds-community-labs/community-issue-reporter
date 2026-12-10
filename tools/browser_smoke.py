@@ -117,10 +117,13 @@ try:
    operator.screenshot(path=str(review_dir/f'civic-review-{name}.png'),full_page=True)
    overflow=operator.evaluate('document.documentElement.scrollWidth > innerWidth + 1')
    operator.evaluate(axe_source)
-   violations=operator.evaluate('async () => (await axe.run()).violations.map(v=>v.id)')
-   staff_a11y.append({'width':width,'horizontal_scroll':overflow,'axe_violations':violations})
-   if overflow or violations:
-    errors.append(f'authenticated review desk failed at {width}px: overflow={overflow} axe={violations}')
+   violations=operator.evaluate('async () => (await axe.run()).violations.map(v=>({id:v.id,nodes:v.nodes.slice(0,8).map(n=>({target:n.target,summary:(n.failureSummary||"").slice(0,350)}))}))')
+   if violations:
+    print('REVIEW_DESK_ACCESSIBILITY '+json.dumps({'width':width,'violations':violations}),flush=True)
+   violation_ids=[v['id'] for v in violations]
+   staff_a11y.append({'width':width,'horizontal_scroll':overflow,'axe_violations':violation_ids})
+   if overflow or violation_ids:
+    errors.append(f'authenticated review desk failed at {width}px: overflow={overflow} axe={violation_ids}')
    operator.get_by_role('link',name='My account').click()
    operator.get_by_role('heading',name='Protect your account.').wait_for(timeout=5000)
    if width==375:
