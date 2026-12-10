@@ -1,6 +1,5 @@
 """Issue submission and private tracking; unreviewed reports never appear publicly."""
 import secrets
-import sys
 from datetime import datetime, timezone
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import RedirectResponse
@@ -85,10 +84,3 @@ def track(token:str):
     if not row: raise HTTPException(404,'Tracking link not found')
     body=f'<h1>Report received</h1><p>Your report is saved. Keep this link private to check its status.</p><div class="panel"><h2>{e(row["title"])}</h2><p><strong>Status:</strong> {e(row["status"])}</p><p><strong>Location:</strong> {e(row["location"])}</p><p>{e(row["description"])}</p></div><p><a href="/">Submit another report</a></p>'
     return page('Track report',body,app_title=TITLE)
-
-if __name__=='__main__' and len(sys.argv)==4 and sys.argv[1]=='moderate':
-    report_id=int(sys.argv[2]);status=sys.argv[3]
-    if status not in {'pending','verified','in_progress','resolved','rejected'}: raise SystemExit('Invalid status')
-    with db() as conn:
-        cur=conn.execute('UPDATE reports SET status=? WHERE id=?',(status,report_id))
-    print(f'Updated {cur.rowcount} report(s).')
