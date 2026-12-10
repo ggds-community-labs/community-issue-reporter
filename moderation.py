@@ -122,7 +122,7 @@ def reset_password(name, password):
         if not user:
             raise ValueError("Staff account not found")
         con.execute("UPDATE staff_users SET password_hash=? WHERE id=?", (new_hash, user["id"]))
-        con.execute("DELETE FROM staff_sessions WHERE user_id=?", (user["id"]))
+        con.execute("DELETE FROM staff_sessions WHERE user_id=?", (user["id"],))
 
 
 def _cookie_secure(request):
