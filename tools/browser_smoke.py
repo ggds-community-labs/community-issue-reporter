@@ -73,9 +73,11 @@ try:
   # Render actual product screenshots for the human review, not mockup artwork.
   review_dir=ROOT/'artifacts'
   review_dir.mkdir(exist_ok=True)
+  page.evaluate('document.activeElement?.blur()')
   page.screenshot(path=str(review_dir/'civic-mobile.png'),full_page=True)
   desktop=browser.new_page(viewport={'width':1280,'height':840},device_scale_factor=1)
   desktop.goto(f'http://127.0.0.1:{port}/',wait_until='networkidle')
+  assert desktop.locator('.cir-actions .action').inner_text().strip() == 'Start a report'
   desktop.screenshot(path=str(review_dir/'civic-desktop.png'),full_page=True)
   desktop.close()
   cold_count,cold_js=received['count'],received['js']
