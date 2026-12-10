@@ -105,6 +105,8 @@ def form(fields=None, errors=None):
       <li><strong>Check back.</strong><br>Your receipt shows the latest status.</li></ol>
       </div>
       <form method="post" action="/report" class="panel cir-form" aria-label="Submit a report">
+        <div class="cir-form-intro"><span class="cir-form-index">01 / REPORT</span><h3>Start with the essentials.</h3>
+          <p>All fields below are required.</p></div>
         {errors_html}
         <label class="ggds-label" for="category">Issue type</label>
         <select class="ggds-select" id="category" name="category" required{attrs('category')}>
@@ -117,6 +119,7 @@ def form(fields=None, errors=None):
         <label class="ggds-label" for="location">Location or landmark</label>
         <p class="hint cir-field-hint" id="location-hint">Use a public landmark only. Do not enter a home address or anyone’s personal information.</p>
         <input class="ggds-input" id="location" name="location" minlength="3" maxlength="160" required value="{e(fields.get('location'))}"{' aria-invalid="true" aria-describedby="location-error location-hint"' if 'location' in errors else ' aria-describedby="location-hint"'}>{message('location')}
+        <p class="cir-data-note">This is not an emergency service. Share no personal information. Review our <a href="/privacy">privacy information</a> before submitting.</p>
         <button class="ggds-button" type="submit">Send report for review</button>
       </form>
     </section>"""
@@ -155,6 +158,14 @@ def home(q: str = '', category: str = 'All', status: str = 'All', order: str = '
         total = conn.execute('SELECT COUNT(*) FROM reports WHERE ' + predicate, params).fetchone()[0]
         tally = conn.execute("SELECT status,COUNT(*) FROM reports WHERE status IN ('verified','in_progress','resolved') GROUP BY status")
         counts = dict(tally.fetchall())
+        category_counts = dict(conn.execute("""
+            SELECT category, COUNT(*) FROM reports
+            WHERE status IN ('verified','in_progress','resolved')
+            GROUP BY category""").fetchall())
+        recent = conn.execute("""
+            SELECT id,title,category,location,status FROM reports
+            WHERE status IN ('verified','in_progress','resolved')
+            ORDER BY id DESC LIMIT 4""").fetchall()
         published = conn.execute(
             'SELECT id,category,title,location,status,created_at FROM reports WHERE ' + predicate +
             f' ORDER BY id {direction} LIMIT ? OFFSET ?', (*params, PAGE_SIZE, (page_num - 1) * PAGE_SIZE)
@@ -174,6 +185,22 @@ def home(q: str = '', category: str = 'All', status: str = 'All', order: str = '
         query = urlencode({'q':q,'category':category,'status':status,'order':order,'page_num':n})
         links.append(f'<a href="/?{e(query)}#community-board">{label}</a>')
     pages = f'<nav class="cir-pages" aria-label="Report result pages">{" ".join(links)}</nav>' if links else ''
+    max_category = max(1, *category_counts.values())
+    breakdown = ''.join(
+        f'<li><span>{e(cat)}</span><progress aria-label="{e(cat)} public reports" max="{max_category}" value="{category_counts.get(cat,0)}">{category_counts.get(cat,0)}</progress><strong>{category_counts.get(cat,0)}</strong></li>'
+        for cat in CATEGORIES)
+    latest = ''.join(
+        f'<li><span class="cir-activity-dot" aria-hidden="true"></span><div><small>{e(item["category"])} · {e(item["location"])}</small>'
+        f'<a href="/issues/{item["id"]}">{e(item["title"])}</a></div>{badge(item["status"])}</li>'
+        for item in recent)
+    snapshot = f"""<section class="cir-dashboard" aria-label="Community snapshot">
+        <article class="panel cir-distribution"><div class="cir-panel-heading"><div><p class="cir-kicker">The bigger picture</p>
+          <h2>What is being reported</h2></div><span class="cir-panel-count">Public only</span></div>
+          <ul>{breakdown}</ul></article>
+        <article class="panel cir-activity"><div class="cir-panel-heading"><div><p class="cir-kicker">Latest activity</p>
+          <h2>Recently reviewed</h2></div><a href="/#community-board">View board ↗</a></div>
+          {f'<ol>{latest}</ol>' if latest else '<p class="hint">Reviewed reports will appear here after staff verification.</p>'}
+          </article></section>"""
     body = f"""
     <section class="cir-hero"><div>
       <p class="cir-kicker">Local infrastructure · Community board</p>
@@ -183,6 +210,7 @@ def home(q: str = '', category: str = 'All', status: str = 'All', order: str = '
     </div><aside class="cir-overview" aria-labelledby="overview-title"><h2 id="overview-title">Public issue overview</h2>
       <ul class="cir-stats">{stats}</ul><p>Unreviewed reports never appear here.</p>
     </aside></section>
+    {snapshot}
     <section class="cir-board" id="community-board" aria-labelledby="board-title">
       <p class="cir-kicker">Track progress</p><h2 id="board-title">Community board</h2>
       <form method="get" action="/#community-board" class="panel cir-filter">
@@ -242,15 +270,74 @@ async def report(request:Request):
             (token,category,title,desc,location,'pending',datetime.now(timezone.utc).isoformat()))
     return RedirectResponse('/track/'+token,status_code=303)
 
+@app.get('/privacy')
+def privacy():
+    """A transparent preview notice, not a legally approved launch policy."""
+    body = """
+    <div class="cir-privacy"><p class="cir-kicker">Independent community project</p>
+    <h1>Privacy and data information</h1>
+    <p class="cir-lead">This project is being prepared for live use. During preview testing, please do not submit real incidents, private addresses, emergency details or personal information.</p>
+    <section class="panel"><h2>What a report contains</h2>
+    <p>Issue category, short title, description and a public landmark. We do not ask for a name, phone number or email address.</p>
+    <p>Reports are stored in the application database. A random receipt link gives access to private status information. Treat it as confidential.</p></section>
+    <section class="panel"><h2>Who can see it?</h2>
+    <p>Authorised staff can review pending reports. The public board lists a report only after staff verification; it displays the title, category, landmark, date and status, not the full description or staff notes.</p></section>
+    <section class="panel"><h2>Withdrawal</h2>
+    <p>Use your private receipt to withdraw a report. The report is hidden immediately and its title, location and description are replaced with redacted values. A minimal record and staff audit events remain for integrity and operations.</p></section>
+    <section class="panel"><h2>Before real launch</h2>
+    <p>The operator must provide a verifiable privacy contact, data controller, lawful basis, retention schedule, deletion process and secure hosting. This preview has not been approved to collect sensitive data.</p></section>
+    <p><a href="/">Back to community board</a></p></div>"""
+    return page('Privacy information', body, app_title=TITLE)
+
+
 @app.get('/track/{token}')
-def track(token:str):
-    if len(token)>100: raise HTTPException(404)
+def track(token: str):
+    if len(token) > 100:
+        raise HTTPException(404)
     with db() as conn:
-        row=conn.execute('SELECT * FROM reports WHERE token=?',(token,)).fetchone()
-    if not row: raise HTTPException(404,'Tracking link not found')
-    body=f"""<header class="cir-hero cir-detail"><div><p class="cir-kicker">Private receipt</p><h1>Report received</h1>
-      <p class="cir-lead">Your report is saved. Keep this link private to check its status.</p></div></header>
-      <section class="panel cir-receipt"><h2>{e(row["title"])}</h2>
-      <p><strong>Status:</strong> {e(row["status"])}</p><p><strong>Location:</strong> {e(row["location"])}</p><p>{e(row["description"])}</p>
-      </section><p><a href="/#submit-report">Submit another report</a></p>"""
-    return page('Track report',body,app_title=TITLE)
+        row = conn.execute('SELECT * FROM reports WHERE token=?', (token,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Tracking link not found')
+    if row["status"] == "withdrawn":
+        body = """<header class="cir-hero cir-detail"><div><p class="cir-kicker">Private receipt</p><h1>Report withdrawn</h1>
+        <p class="cir-lead">The report has been withdrawn. Its description and landmark have been redacted, and it is no longer public.</p></div></header>
+        <section class="panel cir-receipt"><p><strong>Status:</strong> Withdrawn</p>
+        <p>This private receipt remains valid as a record of withdrawal.</p></section>
+        <p><a href="/">Return to the community board</a></p>"""
+    else:
+        body = f"""<header class="cir-hero cir-detail"><div><p class="cir-kicker">Private receipt</p><h1>Report received</h1>
+        <p class="cir-lead">Keep this link private. Anyone with the link can read this receipt or withdraw the report.</p></div></header>
+        <section class="panel cir-receipt"><span class="cir-form-index">PRIVATE TRACKING</span><h2>{e(row["title"])}</h2>
+        <p><strong>Status:</strong> {e(row["status"].replace("_", " ").capitalize())}</p>
+        <p><strong>Category:</strong> {e(row["category"])}</p><p><strong>Location:</strong> {e(row["location"])}</p>
+        <p>{e(row["description"])}</p></section>
+        <div class="panel cir-withdraw"><h2>Need to withdraw this report?</h2>
+          <p>This removes it from the public board and permanently redacts the title, description and landmark.</p>
+          <form method="post" action="/track/{e(token)}/withdraw">
+            <label class="cir-confirm"><input type="checkbox" name="confirm" value="withdraw" required>
+            I understand the withdrawal cannot be undone.</label>
+            <button type="submit" class="ggds-button ggds-button--secondary">Withdraw and redact report</button>
+          </form></div>
+        <p><a href="/privacy">Privacy information</a> · <a href="/#submit-report">Submit another report</a></p>"""
+    return page('Track report', body, app_title=TITLE)
+
+
+@app.post('/track/{token}/withdraw')
+async def withdraw(request: Request, token: str):
+    """The unguessable receipt is the bearer capability. Redact atomically."""
+    if not 32 <= len(token) <= 100:
+        raise HTTPException(404, "Tracking link not found")
+    fields = await read_small_form(request)
+    if fields.get("confirm") != "withdraw":
+        raise HTTPException(422, "Please confirm withdrawal using the private receipt")
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT status FROM reports WHERE token=?", (token,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Tracking link not found")
+        if row["status"] != "withdrawn":
+            conn.execute("""
+                UPDATE reports SET status='withdrawn', title='Withdrawn by reporter',
+                    description='[redacted]', location='[redacted]'
+                WHERE token=?""", (token,))
+    return RedirectResponse('/track/' + token, status_code=303)
