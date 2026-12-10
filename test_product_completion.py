@@ -55,7 +55,7 @@ def test_private_owner_can_withdraw_and_redact_even_after_verification():
     assert title in client.get("/").text
     assert client.get(f"/issues/{issue_id}").status_code == 200
 
-    refused = client.post(receipt + "/withdraw", data={}, follow_redirects=False)
+    refused = client.post(receipt + "/withdraw", data={"unexpected": "value"}, follow_redirects=False)
     assert refused.status_code == 422
     cross_origin = client.post(receipt + "/withdraw", data={"confirm":"withdraw"},
                                headers={"Origin":"https://forged.example"},follow_redirects=False)
