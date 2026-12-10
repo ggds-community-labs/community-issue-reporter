@@ -353,6 +353,69 @@ async def decide(request: Request, report_id: int):
     return RedirectResponse(f"/staff/reports/{report_id}", status_code=303)
 
 
+@router.get("/account")
+def account(request: Request):
+    actor = staff(request)
+    body = f"""<div class="cir-account"><p class="cir-kicker">Restricted workspace / Settings</p>
+    <p><a href="/staff/reports">← Back to review desk</a></p>
+    <h1>Protect your account.</h1>
+    <p class="cir-lead">You are signed in as <strong>{e(actor['username'])}</strong> ({e(actor['role'])}).
+    Change your password here whenever you suspect another person may have access.</p>
+    <div class="cir-submit">
+      <section class="panel cir-account-note" aria-label="Account security">
+        <p class="cir-form-index">SECURITY</p><h2>Your account, your responsibility.</h2>
+        <ul><li>Use a unique passphrase that you do not reuse elsewhere.</li>
+        <li>Changing it signs you out on every device.</li>
+        <li>Do not share your sign-in details or private review links.</li>
+        <li>Only the trusted operator can recover a locked account.</li></ul>
+      </section>
+      <form class="panel cir-form" method="post" action="/staff/account/password" aria-label="Change staff password">
+        <input type="hidden" name="csrf" value="{e(actor['csrf'])}">
+        <h2>Change password</h2>
+        <label class="ggds-label" for="current-password">Current password</label>
+        <input class="ggds-input" id="current-password" type="password" name="current"
+               autocomplete="current-password" required>
+        <label class="ggds-label" for="new-password">New password (at least 12 characters)</label>
+        <input class="ggds-input" id="new-password" type="password" name="new"
+               autocomplete="new-password" minlength="12" maxlength="1024" required>
+        <label class="ggds-label" for="confirm-password">Confirm new password</label>
+        <input class="ggds-input" id="confirm-password" type="password" name="confirm"
+               autocomplete="new-password" minlength="12" maxlength="1024" required>
+        <button type="submit" class="ggds-button">Update password and sign out</button>
+      </form>
+    </div></div>"""
+    return page("Account security", body, app_title="Community Issue Reporter")
+
+
+@router.post("/account/password")
+async def account_password(request: Request):
+    actor = staff(request)
+    fields = await read_small_form(request)
+    csrf_check(fields, actor["csrf"])
+    old_password = fields.get("current", "")
+    new_password = fields.get("new", "")
+    confirmation = fields.get("confirm", "")
+    if (len(old_password) > 1024 or not 12 <= len(new_password) <= 1024
+            or new_password != confirmation or new_password == old_password):
+        raise HTTPException(422, "Enter a new, matching passphrase of at least 12 characters")
+    # Verify under the write transaction so an offboard/password reset cannot race
+    # a stale authenticated session.
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        user = con.execute(
+            "SELECT password_hash,disabled FROM staff_users WHERE id=?", (actor["id"],)
+        ).fetchone()
+        if not user or user["disabled"] or not verify_password(old_password, user["password_hash"]):
+            raise HTTPException(403, "Current password is incorrect")
+        con.execute("UPDATE staff_users SET password_hash=? WHERE id=?",
+                    (password_hash(new_password), actor["id"]))
+        con.execute("DELETE FROM staff_sessions WHERE user_id=?", (actor["id"],))
+    response = RedirectResponse("/staff/login?updated=1", status_code=303)
+    response.delete_cookie(COOKIE, path="/staff")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @router.get("/audit")
 def admin_audit(request: Request):
     actor = staff(request)
