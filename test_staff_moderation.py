@@ -1,5 +1,6 @@
 """Role and CSRF regression tests for private moderation."""
 import re
+import secrets
 from datetime import datetime, timezone
 
 import pytest
@@ -23,7 +24,7 @@ def setup():
         report = con.execute("""INSERT INTO reports
           (token,category,title,description,location,status,created_at)
           VALUES(?,?,?,?,?,?,?)""",
-          ("moderation-token-unique", "Road", "Damaged pedestrian bridge",
+          (secrets.token_urlsafe(24), "Road", "Damaged pedestrian bridge",
            "Several dangerous holes in the walkway",
            "Central market", "pending", datetime.now(timezone.utc).isoformat()))
         rid = report.lastrowid
