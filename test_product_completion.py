@@ -118,3 +118,30 @@ def test_operator_offboarding_and_rotation_invalidate_live_staff_sessions():
     with pytest.raises(ValueError, match="last enabled administrator"):
         disable_user("civic-admin-one")
     assert [u for u in list_users() if u["username"] == "civic-reviewer"][0]["disabled"] == 1
+
+
+def test_explicit_synthetic_preview_gates_every_route(monkeypatch):
+    import base64
+    from fastapi import FastAPI
+    from preview import configure_preview
+    demo_app = FastAPI()
+    demo_app.add_api_route("/demo", lambda: {"kind": "synthetic"}, methods=["GET"])
+    calls = []
+    monkeypatch.setenv("APP_PREVIEW_MODE", "1")
+    monkeypatch.setenv("APP_PREVIEW_PASSWORD", "private-preview-passphrase-for-tests")
+    monkeypatch.setenv("APP_PREVIEW_STAFF_PASSWORD", "private-reviewer-passphrase-for-tests")
+    configure_preview(demo_app, lambda: calls.append("seeded"))
+    assert calls == ["seeded"]
+    client = TestClient(demo_app)
+    denied = client.get("/demo")
+    assert denied.status_code == 401
+    assert "WWW-Authenticate" in denied.headers
+    auth = base64.b64encode(b"preview:private-preview-passphrase-for-tests").decode()
+    allowed = client.get("/demo", headers={"Authorization": "Basic " + auth})
+    assert allowed.status_code == 200
+    assert allowed.json()["kind"] == "synthetic"
+    assert allowed.headers.get("X-Robots-Tag") == "noindex, nofollow, noarchive"
+    with db() as connection:
+        user = connection.execute(
+            "SELECT role FROM staff_users WHERE username='preview-admin'").fetchone()
+        assert user and user["role"] == "admin"
