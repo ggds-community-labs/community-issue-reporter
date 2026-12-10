@@ -400,3 +400,7 @@ h1,h2,h3{letter-spacing:-.045em;text-wrap:balance}
   .cir-status-nav a{white-space:nowrap}
   .cir-receipt h2{font-size:1.32rem}
 }
+
+/* Ensure the hero's primary GGDS link stays legible across upstream token variants. */
+.cir-hero .cir-actions .ggds-button.action{background:#005f8f!important;border-color:#005f8f!important;color:#fff!important;display:inline-flex;align-items:center;justify-content:center;padding:11px 18px;min-height:44px;min-width:143px;font-size:.81rem;font-weight:740;line-height:1.25;text-align:center;border-radius:8px;text-decoration:none}
+.cir-hero .cir-actions .ggds-button.action:hover{background:#003d62!important;border-color:#003d62!important;color:#fff!important}
