@@ -14,7 +14,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 with socket.socket() as s:
  s.bind(('127.0.0.1',0)); port=s.getsockname()[1]
-process=subprocess.Popen([sys.executable,'-m','uvicorn','app:app','--host','127.0.0.1','--port',str(port),'--log-level','error'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,'APP_DEBUG_ORIGIN':'1'})
+process=subprocess.Popen([sys.executable,'-m','uvicorn','app:app','--host','127.0.0.1','--port',str(port),'--log-level','error'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=os.environ.copy())
 try:
  import urllib.request
  for i in range(60):
