@@ -42,13 +42,27 @@ Never deploy the current slice as a public live service without authenticating a
 
 ## Current capability
 
-Submitting a report writes it to SQLite and returns an unguessable private tracking link. It stays hidden from the public list until an operator moderates it through the CLI:
+Submitting a report writes it to SQLite and returns an unguessable private tracking link. It stays hidden from the public list until an authorised staff reviewer records a decision.
+
+The next slice is location selection, media with privacy protections and strengthening administrative review roles.
+
+## Staff moderation (draft implementation)
+
+This branch adds a reviewer-only web workflow at `/staff/login`. There is **no public staff registration** and **no default staff account**. An authorised operator provisions accounts on a trusted machine using:
 
 ```bash
-python app.py moderate 1 verified
+python moderation.py add-user reviewer1 reviewer
+python moderation.py add-user admin1 admin
 ```
 
-The next slice is location selection, media with privacy protections, proper identity and administrative review roles.
+Enter the long password interactively; never put passwords in CLI arguments, repository files, GitHub Actions logs, or screenshots. Staff roles are `reviewer` (can view and decide reports) and `admin` (can also inspect the full moderation audit page).
+
+Staff sessions expire after eight hours, session tokens are stored as hashes, cookies are `HttpOnly`, `SameSite=Strict`, and `Secure` by default. POST actions check a CSRF token. Decisions require a private explanation and are written atomically to an audit table. Staff login has an attempt limit. Previously available unaudited `python app.py moderate` status updates have been removed.
+
+**Deployment requirements:** Configure HTTPS, a stable shared SQLite database for a single-instance deployment or move to a supported shared database, a strong persistent `APP_RATE_SECRET`, secure backup and retention policies, trusted reverse-proxy configuration and explicit access controls for preview environments. Local HTTP sign-in requires deliberately setting `APP_ALLOW_INSECURE_LOCAL_COOKIES=1` on a loopback host; never enable it publicly.
+
+**Still not production ready:** peer security audit, credential reset/rotation and staff offboarding procedures, privacy notice, spam controls, further workflow accessibility tests, mobile field testing, maintenance/recovery procedures and synthetic-only private preview verification remain outstanding.
+
 
 ### Official GGDS subsetting
 
