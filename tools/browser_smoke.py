@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -14,7 +15,13 @@ ROOT=Path(__file__).resolve().parents[1]
 
 with socket.socket() as s:
  s.bind(('127.0.0.1',0)); port=s.getsockname()[1]
-process=subprocess.Popen([sys.executable,'-m','uvicorn','app:app','--host','127.0.0.1','--port',str(port),'--log-level','error'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=os.environ.copy())
+# Use a disposable local database so the visual and journey checks run on real synthetic
+# fixture content without touching an operator or developer database.
+scratch=tempfile.TemporaryDirectory(prefix="civic-ci-")
+qa_env={**os.environ, "APP_DB":str(Path(scratch.name)/"test.sqlite3"), "APP_PREVIEW_MODE":"0"}
+subprocess.run([sys.executable,"-c","from app import seed_demo; seed_demo()"],
+               cwd=ROOT,env=qa_env,check=True,stdout=subprocess.DEVNULL)
+process=subprocess.Popen([sys.executable,'-m','uvicorn','app:app','--host','127.0.0.1','--port',str(port),'--log-level','error'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=qa_env)
 try:
  import urllib.request
  for i in range(60):
@@ -63,6 +70,14 @@ try:
   if first>3000:errors.append(f'first useful heading took {first}ms, target <=3000ms')
   if total>100*1024:errors.append(f'cold first route transferred {total}B, target <=102400B')
   if received['js']>40*1024:errors.append('entry JavaScript exceeded 40 KiB')
+  # Render actual product screenshots for the human review, not mockup artwork.
+  review_dir=ROOT/'artifacts'
+  review_dir.mkdir(exist_ok=True)
+  page.screenshot(path=str(review_dir/'civic-mobile.png'),full_page=True)
+  desktop=browser.new_page(viewport={'width':1280,'height':840},device_scale_factor=1)
+  desktop.goto(f'http://127.0.0.1:{port}/',wait_until='networkidle')
+  desktop.screenshot(path=str(review_dir/'civic-desktop.png'),full_page=True)
+  desktop.close()
   cold_count,cold_js=received['count'],received['js']
   client.send('Network.setCacheDisabled',{'cacheDisabled':False})
   # Prime the regular browser cache, then measure a same-profile second visit.
@@ -112,3 +127,4 @@ finally:
  process.terminate()
  try:process.wait(timeout=5)
  except subprocess.TimeoutExpired:process.kill()
+ scratch.cleanup()
