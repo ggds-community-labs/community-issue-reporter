@@ -18,9 +18,12 @@ with socket.socket() as s:
 # Use a disposable local database so the visual and journey checks run on real synthetic
 # fixture content without touching an operator or developer database.
 scratch=tempfile.TemporaryDirectory(prefix="civic-ci-")
-qa_env={**os.environ, "APP_DB":str(Path(scratch.name)/"test.sqlite3"), "APP_PREVIEW_MODE":"0"}
+qa_env={**os.environ, "APP_DB":str(Path(scratch.name)/"test.sqlite3"), "APP_PREVIEW_MODE":"0", "APP_ALLOW_INSECURE_LOCAL_COOKIES":"1"}
 subprocess.run([sys.executable,"-c","from app import seed_demo; seed_demo()"],
                cwd=ROOT,env=qa_env,check=True,stdout=subprocess.DEVNULL)
+subprocess.run([sys.executable, "-c",
+                "from moderation import create_user; create_user('visual-operator', 'synthetic-review-password-2026', 'admin')"],
+               cwd=ROOT, env=qa_env, check=True, stdout=subprocess.DEVNULL)
 process=subprocess.Popen([sys.executable,'-m','uvicorn','app:app','--host','127.0.0.1','--port',str(port),'--log-level','error'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=qa_env)
 try:
  import urllib.request
@@ -101,6 +104,31 @@ try:
    a11y.append({'width':width,'axe_violations':ids,'reflow_ok':reflow})
    if ids or not reflow:errors.append(f'accessibility smoke failed at {width}px')
    a11y_page.close()
+  # Operator workspace: sign in against the disposable synthetic database,
+  # then check mobile and desktop review layouts as real rendered pages.
+  staff_a11y=[]
+  for width, name in ((375,'mobile'),(1280,'desktop')):
+   operator=browser.new_page(viewport={'width':width,'height':812},device_scale_factor=1)
+   operator.goto(f'http://127.0.0.1:{port}/staff/login')
+   operator.get_by_label('Username').fill('visual-operator')
+   operator.get_by_label('Password').fill('synthetic-review-password-2026')
+   operator.get_by_role('button',name='Sign in').click()
+   operator.get_by_role('heading',name='Community review desk').wait_for(timeout=6000)
+   operator.screenshot(path=str(review_dir/f'civic-review-{name}.png'),full_page=True)
+   overflow=operator.evaluate('document.documentElement.scrollWidth > innerWidth + 1')
+   operator.evaluate(axe_source)
+   violations=operator.evaluate('async () => (await axe.run()).violations.map(v=>v.id)')
+   staff_a11y.append({'width':width,'horizontal_scroll':overflow,'axe_violations':violations})
+   if overflow or violations:
+    errors.append(f'authenticated review desk failed at {width}px: overflow={overflow} axe={violations}')
+   operator.get_by_role('link',name='My account').click()
+   operator.get_by_role('heading',name='Protect your account.').wait_for(timeout=5000)
+   if width==375:
+    operator.screenshot(path=str(review_dir/'civic-account-mobile.png'),full_page=True)
+   account_overflow=operator.evaluate('document.documentElement.scrollWidth > innerWidth + 1')
+   if account_overflow:
+    errors.append(f'account form overflow at {width}px')
+   operator.close()
   form_page=browser.new_page(viewport={'width':320,'height':700}, is_mobile=True, has_touch=True)
   form_page.goto(f'http://127.0.0.1:{port}/')
   form_page.get_by_role('link',name='Start a report',exact=True).first.click()
@@ -121,7 +149,7 @@ try:
    }, indent=2), flush=True)
    raise
   form_page.close()
-  result={'route':'/','viewport':'375x812','network':'400ms RTT, 400kbps downstream, 4x CPU throttle','first_useful_heading_ms':first,'encoded_transfer_bytes':total,'requests':cold_count,'entry_js_transfer_bytes':cold_js,'warm_heading_ms':warm_heading_ms,'warm_transfer_bytes':received['bytes'],'a11y':a11y,'horizontal_scroll':horizontal,'first_tab_href':focus,'failures':errors}
+  result={'route':'/','viewport':'375x812','network':'400ms RTT, 400kbps downstream, 4x CPU throttle','first_useful_heading_ms':first,'encoded_transfer_bytes':total,'requests':cold_count,'entry_js_transfer_bytes':cold_js,'warm_heading_ms':warm_heading_ms,'warm_transfer_bytes':received['bytes'],'a11y':a11y,'staff_a11y':staff_a11y,'horizontal_scroll':horizontal,'first_tab_href':focus,'failures':errors}
   print(json.dumps(result,indent=2))
   ctx.close();browser.close()
   if errors:sys.exit(1)
