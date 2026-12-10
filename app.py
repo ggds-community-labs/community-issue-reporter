@@ -4,7 +4,7 @@ import sys
 from datetime import datetime, timezone
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import RedirectResponse
-from core import db, e, page, bind_static, form_guard
+from core import db, e, page, bind_static, read_small_form, limit_submission
 
 TITLE='Community Issue Reporter'
 app=FastAPI(title=TITLE,docs_url=None,redoc_url=None,openapi_url=None)
@@ -60,14 +60,14 @@ def home(q: str = '', category: str = 'All', page_num: int = 1):
 
 @app.post('/report')
 async def report(request:Request):
-    form_guard(request)
-    f=await request.form()
+    f=await read_small_form(request)
     category=str(f.get('category','')).strip()
     title=str(f.get('title','')).strip()
     desc=str(f.get('description','')).strip()
     location=str(f.get('location','')).strip()
     if category not in {'Road','Water','Streetlight','Drainage','Other'} or not (4<=len(title)<=100) or not (10<=len(desc)<=1500) or not (3<=len(location)<=160):
         raise HTTPException(422,'Check the issue type, title, description and location, then try again.')
+    limit_submission(request, "report")
     token=secrets.token_urlsafe(24)
     with db() as conn:
         conn.execute('INSERT INTO reports(token,category,title,description,location,status,created_at) VALUES(?,?,?,?,?,?,?)',
