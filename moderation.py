@@ -1,0 +1,273 @@
+"""Staff-only moderation for the Community Issue Reporter. Not production approved."""
+import getpass
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import sqlite3
+import sys
+import time
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from core import db, e, page, read_small_form
+
+router = APIRouter(prefix="/staff")
+COOKIE = "cir_staff"
+LOGIN_NONCE_COOKIE = "cir_staff_login_nonce"
+TTL = 8 * 3600
+ROLES = ("admin", "reviewer")
+STATES = ("pending", "verified", "in_progress", "resolved", "rejected")
+NEXT = {
+    "pending": ("verified", "rejected"),
+    "verified": ("in_progress", "resolved", "rejected"),
+    "in_progress": ("resolved", "rejected"),
+    "resolved": (),
+    "rejected": (),
+}
+_SECRET = os.environ.get("APP_RATE_SECRET") or secrets.token_hex(32)
+
+
+def initialize():
+    with db() as con:
+        con.executescript("""
+        CREATE TABLE IF NOT EXISTS staff_users(
+            id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL, role TEXT NOT NULL,
+            disabled INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS staff_sessions(
+            digest TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+            csrf TEXT NOT NULL, expires INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS staff_login_failures(
+            client_key TEXT NOT NULL, at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS moderation_audit(
+            id INTEGER PRIMARY KEY, report_id INTEGER NOT NULL,
+            actor_id INTEGER NOT NULL, before_status TEXT NOT NULL,
+            after_status TEXT NOT NULL, note TEXT NOT NULL, at TEXT NOT NULL);
+        """)
+
+
+def password_hash(password):
+    salt = secrets.token_bytes(16)
+    derived = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310000)
+    return "pbkdf2_sha256$310000$%s$%s" % (salt.hex(), derived.hex())
+
+
+def verify_password(password, stored):
+    try:
+        scheme, rounds, salt, expected = stored.split("$")
+        if scheme != "pbkdf2_sha256" or int(rounds) != 310000:
+            return False
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(rounds))
+        return hmac.compare_digest(actual, bytes.fromhex(expected))
+    except (ValueError, TypeError):
+        return False
+
+
+def create_user(name, password, role):
+    name = name.strip().casefold()
+    if not re.fullmatch(r"[a-z0-9._-]{3,64}", name):
+        raise ValueError("Username must be 3-64 ASCII letters, numbers or ._-")
+    if role not in ROLES or not 12 <= len(password) <= 1024:
+        raise ValueError("Invalid role or password (12-1024 characters)")
+    initialize()
+    with db() as con:
+        con.execute("INSERT INTO staff_users(username,password_hash,role) VALUES(?,?,?)",
+                    (name, password_hash(password), role))
+
+
+def _cookie_secure(request):
+    local = request.url.hostname in ("localhost", "127.0.0.1", "testserver")
+    return not (local and os.environ.get("APP_ALLOW_INSECURE_LOCAL_COOKIES") == "1"
+                and request.url.scheme == "http")
+
+
+def staff(request):
+    token = request.cookies.get(COOKIE, "")
+    if not 32 <= len(token) <= 128:
+        raise HTTPException(401, "Staff sign-in required")
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with db() as con:
+        user = con.execute("""
+            SELECT s.digest,s.csrf,s.expires,u.id,u.username,u.role,u.disabled
+            FROM staff_sessions s JOIN staff_users u ON u.id=s.user_id
+            WHERE s.digest=?""", (digest,)).fetchone()
+    if not user or user["disabled"] or user["expires"] <= int(time.time()):
+        raise HTTPException(401, "Staff sign-in required")
+    return user
+
+
+def csrf_check(form, expected):
+    token = form.get("csrf", "")
+    if not token or len(token) > 128 or not hmac.compare_digest(token, expected):
+        raise HTTPException(403, "Form verification failed; reload the page")
+
+
+def _failure_key(request, username):
+    ip = request.client.host if request.client else "unknown"
+    return hmac.new(_SECRET.encode(), f"login:{ip}:{username}".encode(), hashlib.sha256).hexdigest()
+
+
+@router.get("/login")
+def login_page(request: Request):
+    nonce = secrets.token_urlsafe(32)
+    html = f"""<h1>Staff sign in</h1><p>For authorised reviewers only.</p>
+    <form class="panel stack" method="post" action="/staff/login">
+      <input type="hidden" name="csrf" value="{e(nonce)}">
+      <label class="ggds-label" for="username">Username</label>
+      <input class="ggds-input" name="username" id="username" autocomplete="username" required>
+      <label class="ggds-label" for="password">Password</label>
+      <input class="ggds-input" name="password" id="password" type="password" autocomplete="current-password" required>
+      <button class="ggds-button" type="submit">Sign in</button></form>"""
+    response = page("Staff sign in", html, app_title="Community Issue Reporter")
+    response.set_cookie(LOGIN_NONCE_COOKIE, nonce, max_age=600, path="/staff",
+                        httponly=True, samesite="strict", secure=_cookie_secure(request))
+    return response
+
+
+@router.post("/login")
+async def login(request: Request):
+    form = await read_small_form(request)
+    csrf_check(form, request.cookies.get(LOGIN_NONCE_COOKIE, ""))
+    username = form.get("username", "").strip().casefold()
+    password = form.get("password", "")
+    if len(username) > 64 or len(password) > 1024:
+        raise HTTPException(422, "Invalid sign-in fields")
+    key = _failure_key(request, username)
+    now = int(time.time())
+    with db() as con:
+        con.execute("DELETE FROM staff_login_failures WHERE at < ?", (now - 900,))
+        attempts = con.execute("SELECT COUNT(*) FROM staff_login_failures WHERE client_key=? AND at>=?",
+                               (key, now - 900)).fetchone()[0]
+    if attempts >= 5:
+        raise HTTPException(429, "Too many sign-in attempts", headers={"Retry-After": "900"})
+    with db() as con:
+        u = con.execute("SELECT * FROM staff_users WHERE username=?", (username,)).fetchone()
+    if not u or u["disabled"] or not verify_password(password, u["password_hash"]):
+        with db() as con:
+            con.execute("INSERT INTO staff_login_failures(client_key,at) VALUES(?,?)", (key, now))
+        raise HTTPException(401, "Incorrect username or password")
+    secret = secrets.token_urlsafe(32)
+    csrf = secrets.token_urlsafe(32)
+    with db() as con:
+        con.execute("DELETE FROM staff_login_failures WHERE client_key=?", (key,))
+        con.execute("INSERT INTO staff_sessions(digest,user_id,csrf,expires) VALUES(?,?,?,?)",
+                    (hashlib.sha256(secret.encode()).hexdigest(), u["id"], csrf, now + TTL))
+    response = RedirectResponse("/staff/reports", status_code=303)
+    response.set_cookie(COOKIE, secret, max_age=TTL, path="/staff", httponly=True,
+                        samesite="strict", secure=_cookie_secure(request))
+    response.delete_cookie(LOGIN_NONCE_COOKIE, path="/staff")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.get("/reports")
+def reports(request: Request, status: str = "pending"):
+    actor = staff(request)
+    if status not in STATES:
+        raise HTTPException(422, "Invalid status")
+    with db() as con:
+        rows = con.execute("SELECT id,title,category,location,status FROM reports WHERE status=? ORDER BY id DESC LIMIT 50",
+                           (status,)).fetchall()
+    tabs = " · ".join(f'<a href="/staff/reports?status={s}">{e(s.replace("_", " "))}</a>' for s in STATES)
+    items = "".join(f'<li><a href="/staff/reports/{row["id"]}">{e(row["title"])}</a> — {e(row["category"])} · {e(row["location"])}</li>' for row in rows)
+    body = f"""<h1>Review community reports</h1><p>Signed in as {e(actor['username'])} ({e(actor['role'])}).</p>
+      <form action="/staff/logout" method="post"><input type="hidden" name="csrf" value="{e(actor['csrf'])}">
+      <button class="ggds-button ggds-button--secondary" type="submit">Sign out</button></form>
+      <nav aria-label="Report status filters">{tabs}</nav><h2>{e(status)} reports</h2>
+      <ul>{items}</ul>"""
+    if not rows:
+        body += "<p>No reports need review in this category.</p>"
+    return page("Review reports", body, app_title="Community Issue Reporter")
+
+
+@router.get("/reports/{report_id}")
+def review(request: Request, report_id: int):
+    actor = staff(request)
+    with db() as con:
+        row = con.execute("SELECT * FROM reports WHERE id=?", (report_id,)).fetchone()
+        history = con.execute("""SELECT a.before_status,a.after_status,a.note,a.at,u.username
+          FROM moderation_audit a JOIN staff_users u ON u.id=a.actor_id
+          WHERE a.report_id=? ORDER BY a.id DESC LIMIT 30""", (report_id,)).fetchall()
+    if not row:
+        raise HTTPException(404, "Report not found")
+    choices = "".join(f'<option value="{s}">{e(s.replace("_", " "))}</option>' for s in NEXT.get(row["status"], ()))
+    controls = ""
+    if choices:
+        controls = f"""<form method="post" class="panel stack" action="/staff/reports/{report_id}/decision">
+          <input type="hidden" name="csrf" value="{e(actor['csrf'])}">
+          <label class="ggds-label" for="status">Decision</label><select class="ggds-select" id="status" name="status">{choices}</select>
+          <label class="ggds-label" for="note">Review reason (staff only)</label>
+          <textarea class="ggds-textarea" name="note" id="note" minlength="10" maxlength="300" required></textarea>
+          <button class="ggds-button" type="submit">Record decision</button></form>"""
+    audit = "".join(f'<li>{e(x["at"])}: {e(x["username"])} changed {e(x["before_status"])} to {e(x["after_status"])} — {e(x["note"])}</li>' for x in history)
+    body = f"""<p><a href="/staff/reports">Back to reports</a></p><h1>Report #{report_id}: {e(row["title"])}</h1>
+      <dl><dt>Category</dt><dd>{e(row["category"])}</dd><dt>Location</dt><dd>{e(row["location"])}</dd>
+      <dt>Description</dt><dd>{e(row["description"])}</dd><dt>Status</dt><dd>{e(row["status"])}</dd></dl>
+      {controls}<h2>Review history</h2><ul>{audit}</ul>"""
+    return page("Review report", body, app_title="Community Issue Reporter")
+
+
+@router.post("/reports/{report_id}/decision")
+async def decide(request: Request, report_id: int):
+    actor = staff(request)
+    if actor["role"] not in ROLES:
+        raise HTTPException(403, "Reviewer role required")
+    form = await read_small_form(request)
+    csrf_check(form, actor["csrf"])
+    new = form.get("status", "")
+    note = form.get("note", "").strip()
+    if new not in STATES or not 10 <= len(note) <= 300:
+        raise HTTPException(422, "Choose a valid decision and explain it")
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute("SELECT status FROM reports WHERE id=?", (report_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Report not found")
+        old = row["status"]
+        if new not in NEXT.get(old, ()):
+            raise HTTPException(409, "Status transition not permitted")
+        con.execute("UPDATE reports SET status=? WHERE id=? AND status=?", (new, report_id, old))
+        con.execute("""INSERT INTO moderation_audit(report_id,actor_id,before_status,after_status,note,at)
+            VALUES(?,?,?,?,?,?)""", (report_id, actor["id"], old, new, note, datetime.now(timezone.utc).isoformat()))
+    return RedirectResponse(f"/staff/reports/{report_id}", status_code=303)
+
+
+@router.get("/audit")
+def admin_audit(request: Request):
+    actor = staff(request)
+    if actor["role"] != "admin":
+        raise HTTPException(403, "Administrator role required")
+    with db() as con:
+        rows = con.execute("""SELECT a.report_id,a.before_status,a.after_status,a.note,a.at,u.username
+          FROM moderation_audit a JOIN staff_users u ON u.id=a.actor_id
+          ORDER BY a.id DESC LIMIT 100""").fetchall()
+    items = "".join(f'<li>{e(r["at"])} — {e(r["username"])} changed report #{r["report_id"]} from {e(r["before_status"])} to {e(r["after_status"])}: {e(r["note"])}</li>' for r in rows)
+    return page("Moderation audit", f'<h1>Moderation audit</h1><ul>{items}</ul>',
+                app_title="Community Issue Reporter")
+
+
+@router.post("/logout")
+async def logout(request: Request):
+    actor = staff(request)
+    form = await read_small_form(request)
+    csrf_check(form, actor["csrf"])
+    with db() as con:
+        con.execute("DELETE FROM staff_sessions WHERE digest=?", (actor["digest"],))
+    response = RedirectResponse("/staff/login", status_code=303)
+    response.delete_cookie(COOKIE, path="/staff")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4 or sys.argv[1] != "add-user":
+        raise SystemExit("Usage: python moderation.py add-user USERNAME admin|reviewer")
+    username, role = sys.argv[2], sys.argv[3]
+    pw = getpass.getpass("Password (12+ characters): ")
+    if pw != getpass.getpass("Confirm password: "):
+        raise SystemExit("Passwords differ")
+    create_user(username, pw, role)
+    print("Staff user created.")
