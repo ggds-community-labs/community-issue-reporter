@@ -211,28 +211,95 @@ async def login(request: Request):
 
 
 @router.get("/reports")
-def reports(request: Request, status: str = "pending"):
+def reports(request: Request, status: str = "pending", category: str = "All",
+            q: str = "", page_num: int = 1):
+    """Private, bounded triage queue. All filters are parameterised and paginated."""
     actor = staff(request)
-    if status not in STATES:
-        raise HTTPException(422, "Invalid status")
+    categories = ("All", "Road", "Water", "Streetlight", "Drainage", "Other")
+    if (status not in STATES or category not in categories or len(q) > 80
+            or page_num < 1 or page_num > 10000):
+        raise HTTPException(422, "Invalid queue filters")
+    terms = ["status=?"]
+    params = [status]
+    if category != "All":
+        terms.append("category=?")
+        params.append(category)
+    if q:
+        pattern = '%' + q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+        terms.append("(title LIKE ? ESCAPE '\\' OR location LIKE ? ESCAPE '\\')")
+        params.extend((pattern, pattern))
+    predicate = " AND ".join(terms)
+    page_size = 20
     with db() as con:
         counts = dict(con.execute("SELECT status,COUNT(*) FROM reports GROUP BY status").fetchall())
-        rows = con.execute("SELECT id,title,category,location,status,created_at FROM reports WHERE status=? ORDER BY id DESC LIMIT 50",
-                           (status,)).fetchall()
+        total = con.execute("SELECT COUNT(*) FROM reports WHERE " + predicate, params).fetchone()[0]
+        rows = con.execute(
+            "SELECT id,title,category,location,status,created_at "
+            "FROM reports WHERE " + predicate + " ORDER BY id DESC LIMIT ? OFFSET ?",
+            (*params, page_size, (page_num - 1) * page_size)
+        ).fetchall()
     tabs = "".join(
-        f'<li><a href="/staff/reports?status={s}"{" aria-current=page" if s==status else ""}>{e(s.replace("_", " ").capitalize())} <span>{counts.get(s,0)}</span></a></li>'
+        f'<li><a href="/staff/reports?status={s}"{" aria-current=page" if s==status else ""}>'
+        f'{e(s.replace("_", " ").capitalize())} <span>{counts.get(s,0)}</span></a></li>'
         for s in STATES)
+    category_options = "".join(
+        f'<option value="{e(c)}"{" selected" if c==category else ""}>{e(c)}</option>'
+        for c in categories)
     items = "".join(
-        f'<li class="panel"><span class="cir-kicker">{e(row["category"])} · Report {row["id"]}</span><h3><a href="/staff/reports/{row["id"]}">{e(row["title"])}</a></h3>'
-        f'<p class="hint">{e(row["location"])} · {e(row["created_at"][:10])}</p></li>' for row in rows)
-    results = f'<ul class="cir-report-grid cir-queue">{items}</ul>' if rows else '<div class="panel"><p>No reports need review in this category.</p></div>'
-    body = f"""<header class="cir-hero cir-detail"><div><p class="cir-kicker">Restricted workspace</p><h1>Review community reports</h1>
-      <p>Signed in as {e(actor['username'])} ({e(actor['role'])}). Check reports before they appear on the public board.</p></div>
-      <form action="/staff/logout" method="post"><input type="hidden" name="csrf" value="{e(actor['csrf'])}">
-      <button class="ggds-button ggds-button--secondary" type="submit">Sign out</button></form></header>
-      <nav aria-label="Report status filters"><ul class="cir-status-nav">{tabs}</ul></nav>
-      <h2>{e(status.replace('_',' ').capitalize())} reports</h2><p>Showing {len(rows)} of {counts.get(status,0)} in this queue.</p>{results}"""
+        f'<li class="panel"><span class="cir-kicker">{e(row["category"])} · Report {row["id"]}</span>'
+        f'<h3><a href="/staff/reports/{row["id"]}">{e(row["title"])}</a></h3>'
+        f'<p class="hint">{e(row["location"])} · {e(row["created_at"][:10])}</p>'
+        f'<div class="cir-queue-action"><a href="/staff/reports/{row["id"]}">Review report →</a></div></li>'
+        for row in rows)
+    results = (f'<ul class="cir-report-grid cir-queue">{items}</ul>' if rows else
+               '<div class="panel cir-empty"><h3>No matching reports</h3>'
+               '<p>Try another category or search term. The selected queue may be empty.</p></div>')
+    pagination = []
+    from urllib.parse import urlencode
+    for n, label in ((page_num - 1, "Previous"), (page_num + 1, "Next")):
+        if n < 1 or (n > page_num and page_num * page_size >= total):
+            continue
+        query = urlencode({"status": status, "category": category, "q": q, "page_num": n})
+        pagination.append(f'<a href="/staff/reports?{e(query)}">{label} page</a>')
+    pager = ('<nav class="cir-queue-pager" aria-label="Queue pagination">' +
+             " ".join(pagination) + '</nav>') if pagination else ''
+    page_count = max(1, (total + page_size - 1) // page_size)
+    status_label = status.replace("_", " ").capitalize()
+    body = f"""<header class="cir-hero cir-detail cir-staff-hero"><div>
+        <p class="cir-kicker">Restricted workspace / Review desk</p><h1>Community review desk</h1>
+        <p class="cir-lead">Review submissions, record decisions and follow up with your community.</p>
+        <p class="cir-staff-ident">Signed in as <strong>{e(actor['username'])}</strong> · {e(actor['role'])}</p></div>
+        <div class="cir-staff-actions"><a href="/staff/account">My account</a>
+          {('<a href="/staff/audit">Audit log</a>' if actor['role']=='admin' else '')}
+          <form action="/staff/logout" method="post">
+            <input type="hidden" name="csrf" value="{e(actor['csrf'])}">
+            <button class="ggds-button ggds-button--secondary" type="submit">Sign out</button>
+          </form></div></header>
+        <section class="cir-triage-stats" aria-label="Review queue summary">
+           <div><small>Awaiting review</small><strong>{counts.get('pending',0)}</strong><span>Private submissions</span></div>
+           <div><small>Verified</small><strong>{counts.get('verified',0)}</strong><span>On public board</span></div>
+           <div><small>In progress</small><strong>{counts.get('in_progress',0)}</strong><span>Tracked updates</span></div>
+           <div><small>Resolved</small><strong>{counts.get('resolved',0)}</strong><span>Marked complete</span></div>
+        </section>
+        <section aria-labelledby="queue-title" class="cir-review-workspace">
+        <div class="cir-queue-title"><div><p class="cir-kicker">01 / Triage</p>
+          <h2 id="queue-title">Review incoming reports</h2></div>
+          <span class="cir-panel-count">{counts.get('pending',0)} awaiting review</span></div>
+        <nav aria-label="Report status filters"><ul class="cir-status-nav">{tabs}</ul></nav>
+        <form method="get" action="/staff/reports" class="panel cir-queue-filters" aria-label="Filter review queue">
+          <input type="hidden" name="status" value="{e(status)}">
+          <label for="staff-search">Find a report
+             <input id="staff-search" class="ggds-input" name="q" type="search"
+                    maxlength="80" value="{e(q)}" placeholder="Title or public landmark"></label>
+          <label for="staff-category">Issue type
+             <select id="staff-category" class="ggds-select" name="category">{category_options}</select></label>
+          <button class="ggds-button" type="submit">Apply filters</button>
+          <a href="/staff/reports?status={e(status)}">Clear</a>
+        </form>
+        <p class="cir-results" role="status">{total} {e(status_label.lower())} report{"s" if total != 1 else ""} matching · Page {page_num} of {page_count}</p>
+        {results}{pager}</section>"""
     return page("Review reports", body, app_title="Community Issue Reporter")
+
 
 @router.get("/reports/{report_id}")
 def review(request: Request, report_id: int):
