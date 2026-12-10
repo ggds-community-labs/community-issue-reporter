@@ -19,13 +19,14 @@ COOKIE = "cir_staff"
 LOGIN_NONCE_COOKIE = "cir_staff_login_nonce"
 TTL = 8 * 3600
 ROLES = ("admin", "reviewer")
-STATES = ("pending", "verified", "in_progress", "resolved", "rejected")
+STATES = ("pending", "verified", "in_progress", "resolved", "rejected", "withdrawn")
 NEXT = {
     "pending": ("verified", "rejected"),
     "verified": ("in_progress", "resolved", "rejected"),
     "in_progress": ("resolved", "rejected"),
     "resolved": (),
     "rejected": (),
+    "withdrawn": (),
 }
 _SECRET = os.environ.get("APP_RATE_SECRET") or secrets.token_hex(32)
 
@@ -76,6 +77,52 @@ def create_user(name, password, role):
     with db() as con:
         con.execute("INSERT INTO staff_users(username,password_hash,role) VALUES(?,?,?)",
                     (name, password_hash(password), role))
+
+
+def _staff_user(name):
+    name = name.strip().casefold()
+    if not re.fullmatch(r"[a-z0-9._-]{3,64}", name):
+        raise ValueError("Invalid staff username")
+    return name
+
+
+def list_users():
+    """Local operator-only roster; never exposed through the public app."""
+    with db() as con:
+        return [dict(row) for row in con.execute(
+            "SELECT username,role,disabled FROM staff_users ORDER BY role,username")]
+
+
+def disable_user(name):
+    """Offboard a user immediately, revoking all sessions."""
+    name = _staff_user(name)
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        user = con.execute("SELECT id,role,disabled FROM staff_users WHERE username=?", (name,)).fetchone()
+        if not user:
+            raise ValueError("Staff account not found")
+        if user["role"] == "admin" and not user["disabled"]:
+            active = con.execute(
+                "SELECT COUNT(*) FROM staff_users WHERE role='admin' AND disabled=0").fetchone()[0]
+            if active <= 1:
+                raise ValueError("Cannot disable the last enabled administrator")
+        con.execute("UPDATE staff_users SET disabled=1 WHERE id=?", (user["id"],))
+        con.execute("DELETE FROM staff_sessions WHERE user_id=?", (user["id"],))
+
+
+def reset_password(name, password):
+    """Rotate credentials and revoke existing sessions in one transaction."""
+    name = _staff_user(name)
+    if not 12 <= len(password) <= 1024:
+        raise ValueError("Password must be 12-1024 characters")
+    new_hash = password_hash(password)
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        user = con.execute("SELECT id FROM staff_users WHERE username=?", (name,)).fetchone()
+        if not user:
+            raise ValueError("Staff account not found")
+        con.execute("UPDATE staff_users SET password_hash=? WHERE id=?", (new_hash, user["id"]))
+        con.execute("DELETE FROM staff_sessions WHERE user_id=?", (user["id"]))
 
 
 def _cookie_secure(request):
@@ -267,11 +314,36 @@ async def logout(request: Request):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] != "add-user":
-        raise SystemExit("Usage: python moderation.py add-user USERNAME admin|reviewer")
-    username, role = sys.argv[2], sys.argv[3]
-    pw = getpass.getpass("Password (12+ characters): ")
-    if pw != getpass.getpass("Confirm password: "):
-        raise SystemExit("Passwords differ")
-    create_user(username, pw, role)
-    print("Staff user created.")
+    # Trusted-operator commands only. No secrets via argv or HTTP.
+    args = sys.argv[1:]
+    usage = ("Usage:\n"
+             "  python moderation.py list-users\n"
+             "  python moderation.py add-user USERNAME admin|reviewer\n"
+             "  python moderation.py disable-user USERNAME\n"
+             "  python moderation.py reset-password USERNAME")
+    if not args:
+        raise SystemExit(usage)
+    try:
+        initialize()
+        if args == ["list-users"]:
+            for user in list_users():
+                print(f'{user["username"]}\t{user["role"]}\t{"DISABLED" if user["disabled"] else "enabled"}')
+        elif len(args) == 3 and args[0] == "add-user":
+            new_password = getpass.getpass("Password (12+ characters): ")
+            if new_password != getpass.getpass("Confirm password: "):
+                raise ValueError("Passwords differ")
+            create_user(args[1], new_password, args[2])
+            print("Staff user created.")
+        elif len(args) == 2 and args[0] == "disable-user":
+            disable_user(args[1])
+            print("Staff user disabled; all sessions revoked.")
+        elif len(args) == 2 and args[0] == "reset-password":
+            new_password = getpass.getpass("New password (12+ characters): ")
+            if new_password != getpass.getpass("Confirm password: "):
+                raise ValueError("Passwords differ")
+            reset_password(args[1], new_password)
+            print("Password rotated; all sessions revoked.")
+        else:
+            raise SystemExit(usage)
+    except (ValueError, sqlite3.IntegrityError) as error:
+        raise SystemExit(str(error)) from error
