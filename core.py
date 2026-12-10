@@ -47,7 +47,10 @@ async def read_small_form(request: Request):
             raise HTTPException(413, "Form too large")
     origin = request.headers.get("origin")
     if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
-        raise HTTPException(403, "Cross-site form submission blocked")
+        detail = "Cross-site form submission blocked"
+        if os.environ.get("APP_DEBUG_ORIGIN") == "1":
+            detail += f" origin={origin!r} base={str(request.base_url)!r} host={request.headers.get('host')!r}"
+        raise HTTPException(403, detail)
     body = bytearray()
     async for chunk in request.stream():
         if len(chunk) > FORM_MAX_BYTES - len(body):
