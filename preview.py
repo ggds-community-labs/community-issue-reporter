@@ -10,7 +10,7 @@ def configure_preview(app, seed_demo):
         return
     password = os.environ.get("APP_PREVIEW_PASSWORD", "")
     staff_password = os.environ.get("APP_PREVIEW_STAFF_PASSWORD", "")
-    if len(password) < 16 or len(staff_password) < 16:
+    if len(password) < 16 or len(staff_password) < 16 or password == staff_password:
         raise RuntimeError("Preview requires two separate strong environment passwords")
 
     # Only the deliberate preview mode can create synthetic fixtures.
