@@ -75,7 +75,7 @@ try:
   page.wait_for_load_state('networkidle')
   axe_source=(ROOT/'node_modules/axe-core/axe.min.js').read_text()
   a11y=[]
-  for width in (320,1280):
+  for width in (320,360,375,390,430,1280):
    a11y_page=browser.new_page(viewport={'width':width,'height':840})
    a11y_page.goto(f'http://127.0.0.1:{port}/')
    a11y_page.evaluate(axe_source)
@@ -84,6 +84,16 @@ try:
    a11y.append({'width':width,'axe_violations':ids,'reflow_ok':reflow})
    if ids or not reflow:errors.append(f'accessibility smoke failed at {width}px')
    a11y_page.close()
+  form_page=browser.new_page(viewport={'width':320,'height':700}, is_mobile=True, has_touch=True)
+  form_page.goto(f'http://127.0.0.1:{port}/')
+  form_page.get_by_role('link',name='Start a report',exact=True).first.click()
+  form_page.get_by_label('Issue type',exact=True).last.select_option('Road')
+  form_page.get_by_label('Short title').fill('Fictional road issue')
+  form_page.get_by_label('What happened?').fill('A fictional road issue for the browser verification.')
+  form_page.get_by_label('Location or landmark').fill('Fictional civic square')
+  form_page.get_by_role('button',name='Send report for review').click()
+  form_page.get_by_role('heading',name='Report received').wait_for(timeout=4000)
+  form_page.close()
   result={'route':'/','viewport':'375x812','network':'400ms RTT, 400kbps downstream, 4x CPU throttle','first_useful_heading_ms':first,'encoded_transfer_bytes':total,'requests':cold_count,'entry_js_transfer_bytes':cold_js,'warm_heading_ms':warm_heading_ms,'warm_transfer_bytes':received['bytes'],'a11y':a11y,'horizontal_scroll':horizontal,'first_tab_href':focus,'failures':errors}
   print(json.dumps(result,indent=2))
   ctx.close();browser.close()
